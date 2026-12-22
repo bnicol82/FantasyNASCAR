@@ -67,6 +67,7 @@ export default async function LineupPage({ params, searchParams }: { params: Pro
         initial={{ starters: saved?.starters ?? [], garage: saved?.garage ?? [] }}
         auto={saved?.auto ?? false}
         ownedOnly={league.format !== "weekly_starts"}
+        oldStats={pool.statsSeason < league.season ? pool.statsSeason : null}
       />
     </>
   );

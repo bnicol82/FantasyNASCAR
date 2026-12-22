@@ -18,7 +18,7 @@ export async function getRaceView(league: League, race: Race, myTeamId: string) 
   const scored = byRace.get(race.id);
   return {
     race: {
-      id: race.id, week: race.week!, name: race.name, track: race.trackName, scheduledAt: race.scheduledAt.toISOString(), tv: race.tv,
+      id: race.id, week: race.week!, name: race.name, track: race.trackName, scheduledAt: race.scheduledAt.toISOString(), startTbd: race.startTbd, tv: race.tv,
       status: race.status, laps: race.laps, currentLap: race.currentLap, currentStage: race.currentStage, flag: race.flag, stageLaps: race.stageLaps,
     },
     garage: garageWindow(race, new Date()),

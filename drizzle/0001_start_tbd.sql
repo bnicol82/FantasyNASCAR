@@ -1,0 +1,1 @@
+ALTER TABLE "races" ADD COLUMN "start_tbd" boolean DEFAULT false NOT NULL;

@@ -19,8 +19,8 @@ export const getPointsRaces = cache(async (seriesId: number, season: number) =>
 
 /** The race on track now, otherwise the next one up. */
 export function focusRace<T extends Pick<Race, "status" | "scheduledAt">>(list: T[], now = new Date()): T | null {
-  // A race that is hours past its start with no result yet is still the one people care about.
-  const pending = list.find((r) => r.status === "live" || (r.status === "scheduled" && r.scheduledAt.getTime() > now.getTime() - 12 * 3600_000));
+  // Rain can push a race back a day or two, and it's still the one people care about until it's run.
+  const pending = list.find((r) => r.status === "live" || (r.status === "scheduled" && r.scheduledAt.getTime() > now.getTime() - 48 * 3600_000));
   return pending ?? null;
 }
 

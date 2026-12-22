@@ -65,6 +65,10 @@ const weekendFeed = z.object({
       race_id: z.number(),
       pole_winner_driver_id: num,
       total_race_time: str,
+      stage_1_laps: num,
+      stage_2_laps: num,
+      stage_3_laps: num,
+      stage_4_laps: num,
       results: list(
         z.object({
           driver_id: num,

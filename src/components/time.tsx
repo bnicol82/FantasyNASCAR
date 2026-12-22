@@ -19,6 +19,13 @@ export function LocalTime({ at, format = "full" }: { at: string; format?: keyof 
   return <time dateTime={at}>{text}</time>;
 }
 
+/** A race's start. Until NASCAR sets the time there's only a date, which has to stay on the track's calendar. */
+export function RaceTime({ at, tbd }: { at: string; tbd: boolean }) {
+  if (!tbd) return <LocalTime at={at} />;
+  const day = new Intl.DateTimeFormat("en-US", { ...FORMATS.day, timeZone: "America/New_York" }).format(new Date(at));
+  return <><time dateTime={at.slice(0, 10)}>{day}</time>, time to be announced</>;
+}
+
 export function useNow(everyMs = 1000) {
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {

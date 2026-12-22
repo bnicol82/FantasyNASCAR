@@ -2,7 +2,7 @@ import type { Metadata } from "next";
 import { inArray } from "drizzle-orm";
 import Link from "next/link";
 import { parseSeries, SeriesTabs } from "@/components/series-tabs";
-import { LocalTime } from "@/components/time";
+import { RaceTime } from "@/components/time";
 import { db, drivers } from "@/lib/db";
 import { currentSeason, focusRace, getSeasonRaces } from "@/lib/services/races";
 
@@ -24,7 +24,7 @@ export default async function SchedulePage({ searchParams }: { searchParams: Pro
             <Link href={`/races/${r.id}`} className={`grid grid-cols-[2.5rem_1fr] items-center gap-x-4 gap-y-1 px-4 py-3 hover:bg-inset sm:grid-cols-[2.5rem_minmax(0,1fr)_14rem_12rem] ${r.id === next?.id ? "bg-you" : ""}`}>
               <span className="display text-3xl text-muted">{r.week ?? ""}</span>
               <span className="min-w-0"><span className="block truncate font-bold">{r.name}</span><span className="block truncate text-sm text-muted">{r.trackName}{r.week == null && ", exhibition"}{r.isPlayoff && ", postseason"}</span></span>
-              <span className="col-start-2 text-sm text-muted sm:col-start-3"><LocalTime at={r.scheduledAt.toISOString()} /></span>
+              <span className="col-start-2 text-sm text-muted sm:col-start-3"><RaceTime at={r.scheduledAt.toISOString()} tbd={r.startTbd} /></span>
               <span className="col-start-2 sm:col-start-4 sm:text-right">
                 {r.status === "live" ? <strong className="text-go">Live, lap {r.currentLap} of {r.laps}</strong> : r.winnerDriverId ? <><span className="text-sm text-muted">Won by</span> <strong>{winners.get(r.winnerDriverId) ?? "Results soon"}</strong></> : <span className="text-sm text-muted">{r.tv}</span>}
               </span>

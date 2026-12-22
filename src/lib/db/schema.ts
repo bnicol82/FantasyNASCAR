@@ -97,6 +97,8 @@ export const races = pgTable(
     name: text("name").notNull(),
     trackName: text("track_name").notNull(),
     scheduledAt: ts("scheduled_at").notNull(),
+    /** Only the date is known; scheduledAt is midnight Eastern that day. */
+    startTbd: boolean("start_tbd").notNull().default(false),
     tv: text("tv"),
     laps: integer("laps").notNull().default(0),
     distance: doublePrecision("distance").notNull().default(0),

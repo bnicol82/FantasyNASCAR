@@ -22,6 +22,10 @@ export function easternToUtc(local: string): Date | null {
   return new Date(wall.getTime() - offsetAt(guess));
 }
 
+/** Races are listed at midnight until NASCAR announces when they start. */
+const startUnknown = (r: FeedScheduleRace) =>
+  /T00:00(:00)?$/.test(r.race_date || r.date_scheduled) && !r.schedule.some((e) => e.run_type === RUN_TYPE_RACE && e.start_time_utc);
+
 export function raceStart(r: FeedScheduleRace): Date | null {
   const race = r.schedule.find((e) => e.run_type === RUN_TYPE_RACE && e.start_time_utc);
   if (race) {
@@ -31,9 +35,20 @@ export function raceStart(r: FeedScheduleRace): Date | null {
   return easternToUtc(r.race_date || r.date_scheduled);
 }
 
+type StageFields = Pick<FeedScheduleRace, "stage_1_laps" | "stage_2_laps" | "stage_3_laps" | "stage_4_laps">;
+export const stageLengths = (r: StageFields) => [r.stage_1_laps, r.stage_2_laps, r.stage_3_laps, r.stage_4_laps].filter((n) => n > 0);
+
+/** The schedule leaves out the Coca-Cola 600's fourth stage, so three stages that stop well short mean there's one more. */
+function scheduleStages(r: FeedScheduleRace) {
+  const stages = stageLengths(r);
+  const left = r.scheduled_laps - stages.reduce((a, b) => a + b, 0);
+  // Races cut short by rain also come up short, but only once they're over.
+  return stages.length === 3 && !r.winner_driver_id && left > r.scheduled_laps * 0.15 ? [...stages, left] : stages;
+}
+
 export type ParsedRace = {
   id: number; seriesId: number; season: number; week: number | null; name: string; trackName: string;
-  scheduledAt: Date; tv: string | null; laps: number; distance: number; stageLaps: number[];
+  scheduledAt: Date; startTbd: boolean; tv: string | null; laps: number; distance: number; stageLaps: number[];
   isPlayoff: boolean; winnerDriverId: number | null;
 };
 
@@ -60,10 +75,11 @@ export function parseSchedule(rows: FeedScheduleRace[]): ParsedRace[] {
         name: r.race_name,
         trackName: r.track_name,
         scheduledAt: at,
+        startTbd: startUnknown(r),
         tv: r.television_broadcaster || null,
         laps: r.scheduled_laps,
         distance: r.scheduled_distance,
-        stageLaps: [r.stage_1_laps, r.stage_2_laps, r.stage_3_laps, r.stage_4_laps].filter((n) => n > 0),
+        stageLaps: scheduleStages(r),
         isPlayoff: isPoints && (labelled ? r.playoff_round > 0 : firstPostseason > 0 && week > firstPostseason),
         winnerDriverId: r.winner_driver_id || null,
       });
@@ -96,8 +112,8 @@ export function cleanName(raw: string): { full: string; first: string; last: str
   const full = raw.replace(/\([^)]*\)/g, " ").replace(/[*#]/g, " ").replace(/\s+/g, " ").trim();
   const words = full.split(" ");
   let tail = words.length > 2 && SUFFIX.test(words.at(-1)!) ? 2 : 1;
-  // "van Gisbergen": lowercase particles belong to the last name.
-  while (words.length - tail > 1 && /^[a-z]/.test(words[words.length - tail - 1]!)) tail++;
+  // "van Gisbergen", which some feeds write as "Van Gisbergen".
+  while (words.length - tail > 1 && /^(van|von|der|de|di|da|del|la)$/i.test(words[words.length - tail - 1]!)) tail++;
   return { full, first: words.slice(0, -tail).join(" "), last: words.slice(-tail).join(" ") };
 }
 

@@ -1,8 +1,8 @@
 import { and, asc, desc, eq, gte, inArray, isNull, lt, lte, ne, or, sql } from "drizzle-orm";
 import { db, drivers, raceEntries, races, syncState } from "@/lib/db";
-import { FeedError, feed } from "./feed";
+import { FeedError, feed, RUN_TYPE_RACE } from "./feed";
 import { FLAG } from "./flags";
-import { cleanName, lapsLedCount, makeName, parseSchedule, readLive } from "./parse";
+import { cleanName, lapsLedCount, makeName, parseSchedule, readLive, stageLengths } from "./parse";
 
 type Race = typeof races.$inferSelect;
 type EntryInsert = typeof raceEntries.$inferInsert;
@@ -53,10 +53,11 @@ export async function syncSchedule(season: number) {
       target: races.id,
       set: {
         week: excluded("week"), name: excluded("name"), trackName: excluded("track_name"), scheduledAt: excluded("scheduled_at"),
+        startTbd: excluded("start_tbd"),
         tv: excluded("tv"), laps: excluded("laps"), distance: excluded("distance"), isPlayoff: excluded("is_playoff"),
         winnerDriverId: excluded("winner_driver_id"),
-        // Stage lengths are sometimes blanked out again after a race; keep the ones we had.
-        stageLaps: sql`case when jsonb_array_length(excluded.stage_laps) > 0 then excluded.stage_laps else ${races.stageLaps} end`,
+        // The race weekend feed can list a stage the schedule doesn't; keep the fuller list.
+        stageLaps: sql`case when jsonb_array_length(excluded.stage_laps) >= jsonb_array_length(${races.stageLaps}) then excluded.stage_laps else ${races.stageLaps} end`,
         // A winner ends the race. Otherwise the live sync owns the status.
         status: sql`case when excluded.winner_driver_id is not null then 'final'::race_status else ${races.status} end`,
       },
@@ -68,7 +69,8 @@ export async function syncDriverPhotos() {
   const known = new Set((await db.select({ id: drivers.id }).from(drivers)).map((d) => d.id));
   const seen = new Map<number, string>();
   for (const d of await feed.drivers()) {
-    const photo = [d.Image, d.Image_Transparent, d.Firesuit_Image].find((u) => /^https:\/\//.test(u) && !/default\.png|silhouette/i.test(u));
+    // "Image" is usually the driver's helmet, so it's the last choice.
+    const photo = [d.Firesuit_Image, d.Image_Transparent, d.Image].find((u) => /^https:\/\//.test(u) && !/default\.|silhouette/i.test(u));
     if (photo && known.has(d.Nascar_Driver_ID)) seen.set(d.Nascar_Driver_ID, photo);
   }
   if (seen.size) {
@@ -98,12 +100,11 @@ async function upsertDrivers(rows: { id: number; name: string }[]) {
 
 const byDriver = (a: EntryInsert, b: EntryInsert) => a.driverId - b.driverId;
 
-const stagesByDriver = (race: Race, stages: { stage: number; results: { driverId: number; position: number }[] }[]) => {
+/** NASCAR lists only stages that pay points: never the last one, but always the third in a four-stage race. */
+const stagesByDriver = (stages: { stage: number; results: { driverId: number; position: number }[] }[]) => {
   const out = new Map<number, Record<string, number>>();
-  // The last stage ends with the race itself and pays finishing points, not stage points.
-  const lastPaying = (race.stageLaps.length || 3) - 1;
   for (const s of stages) {
-    if (s.stage < 1 || s.stage > lastPaying) continue;
+    if (s.stage < 1) continue;
     for (const r of s.results) {
       if (!r.driverId || !r.position) continue;
       out.set(r.driverId, { ...out.get(r.driverId), [String(s.stage)]: r.position });
@@ -112,20 +113,28 @@ const stagesByDriver = (race: Race, stages: { stage: number; results: { driverId
   return out;
 };
 
-const fetchStages = async (race: Race) => {
-  const rows = await feed.stagePoints(race.season, race.seriesId, race.id).catch(() => []);
-  return stagesByDriver(race, rows.map((s) => ({ stage: s.stage_number, results: s.results.map((r) => ({ driverId: r.driver_id, position: r.position })) })));
+const fetchStages = async (race: Race, lap = Infinity) => {
+  const rows = (await feed.stagePoints(race.season, race.seriesId, race.id).catch(() => []))
+    // Mid-race, count a stage only once it's over.
+    .filter((s) => race.stageLaps.slice(0, s.stage_number).reduce((a, b) => a + b, 0) <= lap);
+  return stagesByDriver(rows.map((s) => ({ stage: s.stage_number, results: s.results.map((r) => ({ driverId: r.driver_id, position: r.position })) })));
 };
 
 /** Entry list before the race, full results after it. Marks the race final once NASCAR posts a race time. */
 export async function syncWeekend(race: Race) {
   const weekend = await feed.weekend(race.season, race.seriesId, race.id);
-  const results = weekend?.results.filter((r) => r.driver_id > 0) ?? [];
+  // A driver can be listed in two cars after failing to qualify one of them. The car that raced counts.
+  const raced = (r: { finishing_position: number; starting_position: number }) => Number(r.finishing_position > 0) * 2 + Number(r.starting_position > 0);
+  const byId = new Map<number, NonNullable<typeof weekend>["results"][number]>();
+  for (const r of weekend?.results ?? []) {
+    const other = byId.get(r.driver_id);
+    if (r.driver_id > 0 && (!other || raced(r) > raced(other))) byId.set(r.driver_id, r);
+  }
+  const results = [...byId.values()];
   if (!weekend || !results.length) return false;
   const finished = weekend.total_race_time !== "" && results.some((r) => r.finishing_position === 1);
 
   let stages = stagesByDriver(
-    race,
     weekend.stage_results.map((s) => ({
       stage: s.stage_number,
       results: s.results.map((r) => ({ driverId: r.driver_id, position: r.finishing_position })),
@@ -135,7 +144,8 @@ export async function syncWeekend(race: Race) {
   if (finished) {
     if (!stages.size) stages = await fetchStages(race);
     const archive = await feed.liveArchive(race.seriesId, race.id).catch(() => null);
-    if (archive?.race_id === race.id) {
+    // Practice and qualifying snapshots are filed under the same race id.
+    if (archive?.race_id === race.id && archive.run_type === RUN_TYPE_RACE) {
       for (const v of archive.vehicles) if (v.best_lap_time > 0) bestLaps.set(v.driver.driver_id, v.best_lap_time);
     }
   }
@@ -177,7 +187,8 @@ export async function syncWeekend(race: Race) {
         }),
       },
     });
-    await tx.update(races).set({ resultsSyncedAt: new Date(), ...(finished && { status: "final" as const }) }).where(eq(races.id, race.id));
+    const stageLaps = stageLengths(weekend);
+    await tx.update(races).set({ resultsSyncedAt: new Date(), ...(stageLaps.length >= race.stageLaps.length && { stageLaps }), ...(finished && { status: "final" as const }) }).where(eq(races.id, race.id));
   });
   return finished;
 }
@@ -226,7 +237,7 @@ async function syncLive(race: Race) {
   }
 
   const cars = live.vehicles.filter((v) => v.driver.driver_id > 0);
-  const stages = now.lap >= (race.stageLaps[0] ?? Infinity) || (now.stage ?? 1) > 1 || now.phase === "checkered" ? await fetchStages(race) : new Map();
+  const stages = now.lap >= (race.stageLaps[0] ?? Infinity) || (now.stage ?? 1) > 1 || now.phase === "checkered" ? await fetchStages(race, now.lap) : new Map();
   await upsertDrivers(cars.map((v) => ({ id: v.driver.driver_id, name: v.driver.full_name })));
   if (cars.length) {
     const rows: EntryInsert[] = cars.map((v) => ({

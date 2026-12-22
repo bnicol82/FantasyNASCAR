@@ -1,9 +1,9 @@
 import type { ReactNode } from "react";
 import { FLAG_LABEL } from "@/lib/nascar/flags";
 import { StageBar, type StageRace } from "./stage-bar";
-import { Countdown, LocalTime } from "./time";
+import { Countdown, RaceTime } from "./time";
 
-export type BannerRace = StageRace & { name: string; track: string; scheduledAt: string; tv: string | null; week: number | null };
+export type BannerRace = StageRace & { name: string; track: string; scheduledAt: string; startTbd: boolean; tv: string | null; week: number | null };
 
 const FLAG_BG: Record<number, string> = { 1: "bg-flag-green text-pit", 2: "bg-flag-yellow text-pit", 3: "bg-flag-red text-white" };
 
@@ -20,6 +20,7 @@ function Status({ race, started }: { race: BannerRace; started: boolean }) {
     );
   }
   if (started) return <span className="font-semibold">Waiting for the green flag</span>;
+  if (race.startTbd) return <span className="font-semibold">Lineups lock when the race starts</span>;
   return <span className="font-semibold">Lineups lock in <Countdown to={race.scheduledAt} done="moments" /></span>;
 }
 
@@ -34,7 +35,7 @@ export function RaceBanner({ race, garage = false, started, children }: { race: 
           <p className="mt-1.5 text-pit-muted">
             {race.week != null && <>Race {race.week}, </>}{race.track}
             <br />
-            <LocalTime at={race.scheduledAt} />{race.tv && `, ${race.tv}`}
+            <RaceTime at={race.scheduledAt} tbd={race.startTbd} />{race.tv && `, ${race.tv}`}
           </p>
         </div>
         <div className="space-y-3">

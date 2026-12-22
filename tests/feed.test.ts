@@ -8,6 +8,19 @@ const row = (over: object) => ({
 });
 
 describe("schedule parsing", () => {
+  it("knows when only the date has been announced", () => {
+    const [r] = parseSchedule([row({ race_date: "2027-02-21T00:00:00" })]);
+    expect(r).toMatchObject({ startTbd: true, scheduledAt: new Date("2027-02-21T05:00:00Z") });
+    expect(parseSchedule([row({})])[0]!.startTbd).toBe(false);
+  });
+
+  it("adds the fourth stage the schedule leaves out of the Coca-Cola 600", () => {
+    const coke = { scheduled_laps: 400, stage_1_laps: 100, stage_2_laps: 100, stage_3_laps: 100 };
+    expect(parseSchedule([row(coke)])[0]!.stageLaps).toEqual([100, 100, 100, 100]);
+    // A finished race that rain cut short has three stages, not four.
+    expect(parseSchedule([row({ scheduled_laps: 200, stage_1_laps: 45, stage_2_laps: 45, stage_3_laps: 1, winner_driver_id: 9 })])[0]!.stageLaps).toEqual([45, 45, 1]);
+  });
+
   it("reads Eastern dates in winter and summer", () => {
     expect(easternToUtc("2026-02-15T14:30:00")?.toISOString()).toBe("2026-02-15T19:30:00.000Z");
     expect(easternToUtc("2026-07-05T14:30:00")?.toISOString()).toBe("2026-07-05T18:30:00.000Z");
@@ -56,6 +69,7 @@ describe("live feed", () => {
   it("cleans driver names", () => {
     expect(cleanName("* Ricky Stenhouse Jr.")).toEqual({ full: "Ricky Stenhouse Jr.", first: "Ricky", last: "Stenhouse Jr." });
     expect(cleanName("Shane van Gisbergen #")).toEqual({ full: "Shane van Gisbergen", first: "Shane", last: "van Gisbergen" });
+    expect(cleanName("Shane Van Gisbergen (C)")).toMatchObject({ first: "Shane", last: "Van Gisbergen" });
     expect(cleanName("Corey Heim(i)").full).toBe("Corey Heim");
   });
 });

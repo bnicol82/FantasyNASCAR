@@ -101,6 +101,9 @@ const ordinal = (n: number) => {
   return `${n}${{ 1: "st", 2: "nd", 3: "rd" }[n % 10] ?? "th"}`;
 };
 
+/** Tables go to 40th. Daytona can start 41 or more, and they score like the last spot listed. */
+const finishPoints = (finish: number, rules: Pick<Scoring, "finish">) => rules.finish[finish - 1] ?? rules.finish.at(-1) ?? 0;
+
 export function scoreDriver(stats: DriverRaceStats, rules: Scoring): DriverScore {
   const lines: ScoreLine[] = [];
   const add = (key: string, label: string, points: number) => {
@@ -109,7 +112,7 @@ export function scoreDriver(stats: DriverRaceStats, rules: Scoring): DriverScore
 
   const { finish } = stats;
   if (finish != null && finish > 0) {
-    add("finish", `${ordinal(finish)} place`, rules.finish[finish - 1] ?? 0);
+    add("finish", `${ordinal(finish)} place`, finishPoints(finish, rules));
 
     const tiers = [
       { key: "win", label: "Race win", hit: finish === 1, points: rules.winBonus },
@@ -142,19 +145,40 @@ export function scoreDriver(stats: DriverRaceStats, rules: Scoring): DriverScore
   return { total: roundPoints(lines.reduce((sum, l) => sum + l.points, 0)), lines };
 }
 
+type FieldEntry = {
+  driverId: number; finish: number | null; lapsLed: number; bestLapTime: number | null;
+  stages?: Record<string, number>; officialPoints?: number | null;
+};
+
+/**
+ * NASCAR never publishes who got the fastest-lap point, but once official points are in, that driver has exactly
+ * one more than finish and stages explain.
+ */
+function fastestByPoints<T extends FieldEntry>(field: T[]): T | null {
+  const { nascar } = SCORING_PRESETS;
+  const extra = field.filter((e) => {
+    if (!e.officialPoints || !e.finish) return false;
+    const stages = Object.values(e.stages ?? {}).reduce((sum, position) => sum + (nascar.stage[position - 1] ?? 0), 0);
+    return e.officialPoints === finishPoints(e.finish, nascar) + stages + 1;
+  });
+  return extra.length === 1 ? extra[0]! : null;
+}
+
+/** Used live, and when a driver who can't score official points was quickest. */
+function fastestByTime<T extends FieldEntry>(field: T[]): T | null {
+  const timed = field.filter((e) => e.bestLapTime && e.bestLapTime > 0).sort((a, b) => a.bestLapTime! - b.bestLapTime!);
+  if (!timed.length || timed.length < field.filter((e) => e.finish).length / 2) return null;
+  // The timing data has glitches, such as a 7-second lap of a road course. Nobody is 15% quicker than the field.
+  const typical = timed[Math.floor(timed.length / 2)]!.bestLapTime!;
+  return timed.find((e) => e.bestLapTime! >= typical * 0.85) ?? null;
+}
+
 /** Awards that depend on the whole field rather than one car. */
-export function fieldAwards<T extends { driverId: number; finish: number | null; lapsLed: number; bestLapTime: number | null }>(
-  field: T[],
-): { mostLapsLed: number | null; fastestLap: number | null } {
+export function fieldAwards<T extends FieldEntry>(field: T[]): { mostLapsLed: number | null; fastestLap: number | null } {
   let most: T | null = null;
-  let fast: T | null = null;
   for (const e of field) {
-    if (e.lapsLed > 0) {
-      const better =
-        !most || e.lapsLed > most.lapsLed || (e.lapsLed === most.lapsLed && (e.finish ?? 99) < (most.finish ?? 99));
-      if (better) most = e;
-    }
-    if (e.bestLapTime && e.bestLapTime > 0 && (!fast || e.bestLapTime < fast.bestLapTime!)) fast = e;
+    if (e.lapsLed <= 0) continue;
+    if (!most || e.lapsLed > most.lapsLed || (e.lapsLed === most.lapsLed && (e.finish ?? 99) < (most.finish ?? 99))) most = e;
   }
-  return { mostLapsLed: most?.driverId ?? null, fastestLap: fast?.driverId ?? null };
+  return { mostLapsLed: most?.driverId ?? null, fastestLap: (fastestByPoints(field) ?? fastestByTime(field))?.driverId ?? null };
 }

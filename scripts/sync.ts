@@ -1,5 +1,5 @@
 import "./env";
-import { refreshAll } from "@/lib/nascar/sync";
+import { refreshAll, syncHealth } from "@/lib/nascar/sync";
 
 /** Load every race this season (and what the off-season needs from the last one) in one go. */
 let total = 0;
@@ -9,4 +9,6 @@ for (;;) {
   console.log(`${total} races refreshed, ${remaining} waiting`);
   if (!racesRefreshed || !remaining) break;
 }
-process.exit(0);
+const { error } = await syncHealth();
+if (error) console.error(error);
+process.exit(error ? 1 : 0);

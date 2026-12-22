@@ -135,7 +135,7 @@ export function createSim(opts: SimOptions) {
     const rows = races.map((r) => ({
       race_id: r.id, series_id: 1, race_season: opts.season, race_name: r.name, race_type_id: 1, track_id: r.index + 1, track_name: r.track,
       date_scheduled: iso(r.at), race_date: iso(r.at), scheduled_distance: r.laps * 1.5, scheduled_laps: r.laps,
-      stage_1_laps: r.stages[0], stage_2_laps: r.stages[1], stage_3_laps: r.stages[2], stage_4_laps: r.stages[3] ?? 0,
+      stage_1_laps: r.stages[0], stage_2_laps: r.stages[1], stage_3_laps: r.stages[2],
       winner_driver_id: leaderLap(r) >= r.laps ? run(r).orders[r.laps]![0] : null, playoff_round: r.index >= total - 10 ? 1 : 0,
       television_broadcaster: ["FOX", "FS1", "PRIME", "TNT", "USA", "NBC"][r.index % 6],
       schedule: [{ event_name: "Race", run_type: 3, start_time_utc: iso(r.at), notes: "" }],
@@ -153,6 +153,7 @@ export function createSim(opts: SimOptions) {
     return {
       weekend_race: [{
         race_id: r.id, series_id: 1, race_season: opts.season, race_name: r.name, pole_winner_driver_id: grid[0], total_race_time: done ? "3:12:45" : "",
+        stage_1_laps: r.stages[0], stage_2_laps: r.stages[1], stage_3_laps: r.stages[2], stage_4_laps: r.stages[3] ?? 0,
         stage_results: [],
         results: !nearby ? [] : order.map((id, i) => {
           const c = byId.get(id)!;
@@ -162,7 +163,10 @@ export function createSim(opts: SimOptions) {
             finishing_position: done ? i + 1 : 0, laps_completed: done ? (o?.lap ?? r.laps) : 0, laps_led: done ? countLed(lapsLed(r, id, r.laps)) : 0,
             points_earned: 0, finishing_status: done ? (o?.why ?? "Running") : "", disqualified: false,
           };
-        }),
+        }).flatMap((row, i) => i ? [row] : [
+          // The real feed also lists a driver's other car when that one failed to qualify.
+          { ...row, car_number: "96", starting_position: 0, finishing_position: 0, laps_completed: 0, laps_led: 0, finishing_status: "" }, row,
+        ]),
       }],
       weekend_runs: [],
     };

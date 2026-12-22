@@ -36,6 +36,8 @@ export function LineupEditor(props: {
   auto: boolean;
   /** Drafted leagues list only the manager's own drivers. */
   ownedOnly: boolean;
+  /** Set before the season's first result, when the numbers shown are last season's. */
+  oldStats: number | null;
 }) {
   const { drivers, startCap } = props;
   const byId = useMemo(() => new Map(drivers.map((d) => [d.id, d])), [drivers]);
@@ -163,6 +165,7 @@ export function LineupEditor(props: {
             </div>
           )}
         </div>
+        {props.oldStats && <p className="mt-2 text-sm text-muted">Stats are from {props.oldStats} until this season&apos;s first results.</p>}
         <ul className="panel mt-3 divide-y divide-line">
           {list.length === 0 && (
             <li className="p-4 text-muted">
