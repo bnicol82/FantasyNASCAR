@@ -109,7 +109,7 @@ export function scoreDriver(stats: DriverRaceStats, rules: Scoring): DriverScore
 
   const { finish } = stats;
   if (finish != null && finish > 0) {
-    add("finish", `Finished ${ordinal(finish)}`, rules.finish[finish - 1] ?? 0);
+    add("finish", `${ordinal(finish)} place`, rules.finish[finish - 1] ?? 0);
 
     const tiers = [
       { key: "win", label: "Race win", hit: finish === 1, points: rules.winBonus },

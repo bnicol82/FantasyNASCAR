@@ -1,0 +1,174 @@
+"use server";
+
+import { and, eq, sql } from "drizzle-orm";
+import { refresh } from "next/cache";
+import { unstable_rethrow } from "next/navigation";
+import { z } from "zod";
+import { requireUser } from "@/lib/auth";
+import { db, draftQueues, drafts, leagues, teams } from "@/lib/db";
+import { scoringSchema } from "@/lib/game/scoring";
+import { FORMATS, rosterSize, settingsSchema } from "@/lib/game/settings";
+import { commissionerDraftAction, makePick } from "@/lib/services/drafts";
+import { createLeague, GameError, joinLeague, requireMember, rulesLocked } from "@/lib/services/leagues";
+import { addDrop, saveLineup, swapDuringRace } from "@/lib/services/lineups";
+
+export type Result<T = void> = { ok: true; data: T } | { ok: false; error: string };
+
+async function run<T>(work: () => Promise<T>): Promise<Result<T>> {
+  try {
+    const data = await work();
+    refresh();
+    return { ok: true, data };
+  } catch (e) {
+    unstable_rethrow(e);
+    if (e instanceof GameError) return { ok: false, error: e.message };
+    if (e instanceof z.ZodError) return { ok: false, error: e.issues[0]?.message ?? "Check the form and try again." };
+    console.error(e);
+    return { ok: false, error: "Something went wrong on our side. Try again." };
+  }
+}
+
+const name = (what: string) => z.string().trim().min(2, `${what} needs at least 2 characters.`).max(40, `${what} can be up to 40 characters.`);
+const uuid = z.uuid();
+const driverId = z.number().int().positive();
+
+const newLeague = z
+  .object({
+    name: name("League name"),
+    teamName: name("Team name"),
+    seriesId: z.number().int().min(1).max(3),
+    season: z.number().int().min(2020).max(2100),
+    format: z.enum(FORMATS),
+    settings: settingsSchema,
+    scoring: scoringSchema,
+    maxTeams: z.number().int().min(2, "A league needs room for at least 2 teams.").max(100),
+    draftAt: z.iso.datetime().nullable(),
+  })
+  .superRefine((v, ctx) => {
+    const problem = draftSizeProblem(v.format, v.maxTeams, rosterSize(v.format, v.settings));
+    if (problem) ctx.addIssue({ code: "custom", message: problem });
+  });
+
+function draftSizeProblem(format: string, maxTeams: number, roster: number) {
+  if (format === "weekly_starts" || maxTeams * roster <= 36) return null;
+  return `${maxTeams} teams with ${roster} drivers each needs ${maxTeams * roster} drivers, and a field has about 36. Lower the team limit or the roster size.`;
+}
+
+export async function createLeagueAction(input: z.input<typeof newLeague>): Promise<Result<string>> {
+  const user = await requireUser();
+  return run(async () => {
+    const v = newLeague.parse(input);
+    return createLeague(user.id, { ...v, draftAt: v.draftAt ? new Date(v.draftAt) : null });
+  });
+}
+
+export async function joinLeagueAction(code: string, teamName: string): Promise<Result<string>> {
+  const user = await requireUser();
+  return run(() => joinLeague(user.id, z.string().max(40).parse(code), name("Team name").parse(teamName)));
+}
+
+const lineupInput = z.object({ starters: z.array(driverId).max(10), garage: z.array(driverId).max(3) });
+
+export async function saveLineupAction(leagueId: string, raceId: number, lineup: z.input<typeof lineupInput>): Promise<Result> {
+  const { league, team } = await requireMember(uuid.parse(leagueId));
+  return run(async () => void (await saveLineup(league, team.id, z.number().int().parse(raceId), lineupInput.parse(lineup))));
+}
+
+export async function swapGarageAction(leagueId: string, raceId: number, starterId: number, garageId: number): Promise<Result> {
+  const { league, team } = await requireMember(uuid.parse(leagueId));
+  return run(async () => void (await swapDuringRace(league, team.id, z.number().int().parse(raceId), driverId.parse(starterId), driverId.parse(garageId))));
+}
+
+export async function addDropAction(leagueId: string, add: number | null, drop: number | null): Promise<Result> {
+  const { league, team } = await requireMember(uuid.parse(leagueId));
+  return run(() => addDrop(league, team.id, driverId.nullable().parse(add), driverId.nullable().parse(drop)));
+}
+
+/* ---------- drafts ---------- */
+
+export async function pickAction(leagueId: string, draftId: string, driver: number): Promise<Result> {
+  const { league, team } = await requireMember(uuid.parse(leagueId));
+  return run(async () => void (await makePick(league, uuid.parse(draftId), team.id, driverId.parse(driver))));
+}
+
+export async function queueAction(leagueId: string, draftId: string, driverIds: number[]): Promise<Result> {
+  const { league, team } = await requireMember(uuid.parse(leagueId));
+  return run(async () => {
+    const ids = [...new Set(z.array(driverId).max(60).parse(driverIds))];
+    const draft = await db.query.drafts.findFirst({ where: and(eq(drafts.id, uuid.parse(draftId)), eq(drafts.leagueId, league.id)) });
+    if (!draft) throw new GameError("That draft doesn't exist.");
+    await db
+      .insert(draftQueues)
+      .values({ draftId: draft.id, teamId: team.id, driverIds: ids })
+      .onConflictDoUpdate({ target: [draftQueues.draftId, draftQueues.teamId], set: { driverIds: ids } });
+  });
+}
+
+export async function draftControlAction(leagueId: string, draftId: string, action: "start" | "pause" | "resume" | "autopick" | "shuffle"): Promise<Result> {
+  const { league, isCommissioner } = await requireMember(uuid.parse(leagueId));
+  return run(async () => {
+    if (!isCommissioner) throw new GameError("Only the commissioner can do that.");
+    await commissionerDraftAction(league, uuid.parse(draftId), z.enum(["start", "pause", "resume", "autopick", "shuffle"]).parse(action));
+  });
+}
+
+/* ---------- league management ---------- */
+
+export async function renameTeamAction(leagueId: string, teamName: string): Promise<Result> {
+  const { team } = await requireMember(uuid.parse(leagueId));
+  return run(async () => void (await db.update(teams).set({ name: name("Team name").parse(teamName) }).where(eq(teams.id, team.id))));
+}
+
+const rulesInput = z.object({
+  name: name("League name"),
+  maxTeams: z.number().int().min(2, "A league needs room for at least 2 teams.").max(100),
+  settings: settingsSchema,
+  scoring: scoringSchema,
+  draftAt: z.iso.datetime().nullable(),
+});
+
+export async function updateRulesAction(leagueId: string, input: z.input<typeof rulesInput>): Promise<Result> {
+  const { league, isCommissioner, teams: members } = await requireMember(uuid.parse(leagueId));
+  return run(async () => {
+    if (!isCommissioner) throw new GameError("Only the commissioner can change the rules.");
+    const v = rulesInput.parse(input);
+    if (v.maxTeams < members.length) throw new GameError(`You already have ${members.length} teams.`);
+    const roster = rosterSize(league.format, v.settings);
+    const problem = draftSizeProblem(league.format, v.maxTeams, roster);
+    if (problem) throw new GameError(problem);
+    await db.transaction(async (tx) => {
+      await tx.select({ id: leagues.id }).from(leagues).where(eq(leagues.id, league.id)).for("update");
+      const locked = await rulesLocked(league, tx);
+      if (locked) throw new GameError(locked);
+      await tx.update(leagues).set({ name: v.name, maxTeams: v.maxTeams, settings: v.settings, scoring: v.scoring }).where(eq(leagues.id, league.id));
+      await tx
+        .update(drafts)
+        .set({ rounds: roster, ...(league.format === "season_draft" && { scheduledAt: v.draftAt ? new Date(v.draftAt) : null }) })
+        .where(and(eq(drafts.leagueId, league.id), eq(drafts.status, "scheduled")));
+    });
+  });
+}
+
+export async function removeTeamAction(leagueId: string, teamId: string): Promise<Result> {
+  const { league, isCommissioner, team } = await requireMember(uuid.parse(leagueId));
+  return run(async () => {
+    const target = uuid.parse(teamId);
+    if (!isCommissioner && target !== team.id) throw new GameError("Only the commissioner can remove another team.");
+    if (isCommissioner && target === team.id) throw new GameError("You run this league, so your team can't leave it.");
+    await db.transaction(async (tx) => {
+      await tx.select({ id: leagues.id }).from(leagues).where(eq(leagues.id, league.id)).for("update");
+      const [active] = await tx.select({ id: drafts.id }).from(drafts).where(and(eq(drafts.leagueId, league.id), sql`${drafts.status} in ('live', 'paused')`)).limit(1);
+      if (active) throw new GameError("Teams can't leave while a draft is running.");
+      await tx.delete(teams).where(and(eq(teams.id, target), eq(teams.leagueId, league.id)));
+    });
+  });
+}
+
+export async function deleteLeagueAction(leagueId: string, confirmName: string): Promise<Result> {
+  const { league, isCommissioner } = await requireMember(uuid.parse(leagueId));
+  return run(async () => {
+    if (!isCommissioner) throw new GameError("Only the commissioner can delete the league.");
+    if (confirmName.trim() !== league.name) throw new GameError("Type the league name exactly to delete it.");
+    await db.delete(leagues).where(eq(leagues.id, league.id));
+  });
+}

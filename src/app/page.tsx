@@ -1,0 +1,112 @@
+import { Plus } from "lucide-react";
+import Link from "next/link";
+import { RaceBanner } from "@/components/race-banner";
+import { LocalTime } from "@/components/time";
+import { getUser } from "@/lib/auth";
+import { ordinal, plural, points } from "@/lib/format";
+import { lineupLocked } from "@/lib/game/race-window";
+import { FORMAT_INFO, FORMATS } from "@/lib/game/settings";
+import { seriesShort } from "@/lib/nascar/series";
+import { db } from "@/lib/db";
+import { getCurrentDraft } from "@/lib/services/drafts";
+import { getMyLeagues } from "@/lib/services/leagues";
+import { currentSeason, focusRace, getPointsRaces } from "@/lib/services/races";
+import { getLeagueScores } from "@/lib/services/scores";
+import { toBanner } from "@/lib/services/view";
+import { JoinByCode } from "./join-by-code";
+
+export default async function HomePage() {
+  const user = await getUser();
+  const race = focusRace(await getPointsRaces(1, await currentSeason(1)));
+  const banner = race && <RaceBanner race={toBanner(race)} started={lineupLocked(race, new Date())} />;
+  if (!user) return <Landing banner={banner} />;
+
+  const mine = await getMyLeagues(user.id);
+  const cards = await Promise.all(mine.map(async (m) => ({ ...m, ...(await leagueStatus(m)) })));
+  return (
+    <>
+      {banner}
+      <div className="mx-auto max-w-6xl px-4 py-8">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <h1 className="display text-5xl uppercase">My leagues</h1>
+          <Link href="/leagues/new" className="btn btn-primary"><Plus className="size-4" aria-hidden />New league</Link>
+        </div>
+        {cards.length === 0 ? (
+          <p className="panel mt-5 p-5">You&apos;re not in a league yet. Start one and invite friends, or enter a code someone gave you.</p>
+        ) : (
+          <ul className="mt-5 grid gap-3 md:grid-cols-2">
+            {cards.map((c) => (
+              <li key={c.league.id}>
+                <Link href={c.href} className="panel grid h-full grid-cols-[1fr_auto] gap-x-4 gap-y-3 p-5 hover:border-action">
+                  <div className="min-w-0">
+                    <h2 className="display truncate text-3xl uppercase">{c.league.name}</h2>
+                    <p className="text-muted">{FORMAT_INFO[c.league.format].name}, {seriesShort(c.league.seriesId)} {c.league.season}</p>
+                  </div>
+                  <div className="text-right">
+                    <p className="display text-4xl">{c.scored ? ordinal(c.rank) : "–"}</p>
+                    <p className="text-sm text-muted">of {plural(c.teamCount, "team")}</p>
+                  </div>
+                  <p className={`col-span-2 border-t border-line pt-3 ${c.urgent ? "font-bold text-caution" : "text-muted"}`}>{c.status}{c.scored && !c.urgent && `. ${points(c.points)} points so far`}</p>
+                </Link>
+              </li>
+            ))}
+          </ul>
+        )}
+        <JoinByCode />
+      </div>
+    </>
+  );
+}
+
+/** What this manager should do next in a league. */
+async function leagueStatus({ league, team }: Awaited<ReturnType<typeof getMyLeagues>>[number]) {
+  const base = `/leagues/${league.id}`;
+  const { standings } = await getLeagueScores(league.id);
+  const me = standings.find((s) => s.teamId === team.id);
+  const common = { rank: me?.rank ?? 1, points: me?.points ?? 0, scored: (me?.points ?? 0) > 0 || (standings[0]?.points ?? 0) > 0, urgent: false, href: base };
+  const race = focusRace((await getPointsRaces(league.seriesId, league.season)).filter((r) => r.week! >= league.startWeek));
+  if (!race) return { ...common, href: `${base}/standings`, status: "Season complete" };
+
+  const draft = await getCurrentDraft(league);
+  if (draft?.status === "live" || draft?.status === "paused") return { ...common, href: `${base}/draft`, urgent: true, status: "Your draft is live now" };
+  if (league.format === "season_draft" && draft?.status === "scheduled") {
+    return { ...common, href: `${base}/draft`, status: draft.scheduledAt ? <>Drafts <LocalTime at={draft.scheduledAt.toISOString()} /></> : "Waiting to draft" };
+  }
+  if (lineupLocked(race, new Date())) return { ...common, urgent: race.status === "live", status: race.status === "live" ? `Live now: ${race.name}` : `${race.name} is about to start` };
+  if (league.format === "weekly_draft" && draft?.status === "scheduled" && draft.raceId === race.id) {
+    return { ...common, href: `${base}/draft`, status: draft.scheduledAt ? <>Next draft <LocalTime at={draft.scheduledAt.toISOString()} /></> : "Waiting to draft" };
+  }
+  const lineup = await db.query.lineups.findFirst({ where: (l, { and, eq }) => and(eq(l.teamId, team.id), eq(l.raceId, race.id)) });
+  const open = league.settings.starters - (lineup?.starters.length ?? 0);
+  if (open > 0) return { ...common, urgent: true, status: lineup ? `${plural(open, "starter spot")} empty for ${race.name}` : `Set your lineup for ${race.name}` };
+  return { ...common, status: `Lineup set for ${race.name}` };
+}
+
+function Landing({ banner }: { banner: React.ReactNode }) {
+  return (
+    <>
+      <section className="on-pit bg-pit text-white">
+        <div className="mx-auto max-w-6xl px-4 pt-14 pb-12 sm:pt-20">
+          <h1 className="display max-w-3xl text-6xl uppercase sm:text-8xl">Your league. Your garage. Every race.</h1>
+          <p className="mt-5 max-w-xl text-lg text-pit-muted">Draft for the season, manage starts week to week, or redraft before every race. Scores update live, and you can swap in a garage driver until stage 3.</p>
+          <div className="mt-7 flex flex-wrap gap-3">
+            <Link href="/login?new=1" className="btn bg-flag-yellow text-pit hover:brightness-105">Create an account</Link>
+            <Link href="/login" className="btn border-pit-line hover:bg-pit-2">Sign in</Link>
+          </div>
+        </div>
+      </section>
+      {banner && <div className="border-t border-pit-line">{banner}</div>}
+      <section className="mx-auto max-w-6xl px-4 py-12" aria-labelledby="formats">
+        <h2 id="formats" className="display text-5xl uppercase">Three ways to play</h2>
+        <div className="mt-6 grid gap-8 md:grid-cols-3">
+          {FORMATS.map((f) => (
+            <div key={f} className="border-t-4 border-ink pt-4">
+              <h3 className="display text-3xl uppercase">{FORMAT_INFO[f].name}</h3>
+              <p className="mt-2">{FORMAT_INFO[f].summary}</p>
+            </div>
+          ))}
+        </div>
+      </section>
+    </>
+  );
+}

@@ -1,11 +1,6 @@
 import type { FeedScheduleRace, LiveFeed } from "./feed";
-import { FLAG, RUN_TYPE_RACE } from "./feed";
-
-export const SERIES: Record<number, { name: string; short: string }> = {
-  1: { name: "NASCAR Cup Series", short: "Cup" },
-  2: { name: "NASCAR O'Reilly Auto Parts Series", short: "O'Reilly" },
-  3: { name: "NASCAR Craftsman Truck Series", short: "Trucks" },
-};
+import { RUN_TYPE_RACE } from "./feed";
+import { FLAG } from "./flags";
 
 /** Races in each series' postseason, used when the schedule doesn't label them. */
 const POSTSEASON_RACES: Record<number, number> = { 1: 10, 2: 9, 3: 7 };

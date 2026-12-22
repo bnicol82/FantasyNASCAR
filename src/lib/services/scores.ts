@@ -1,4 +1,4 @@
-import { and, eq, inArray } from "drizzle-orm";
+import { and, inArray } from "drizzle-orm";
 import { cache } from "react";
 import { db, lineups } from "@/lib/db";
 import { roundPoints, scoreDriver, type DriverScore } from "@/lib/game/scoring";

@@ -140,7 +140,6 @@ const driversFeed = z.object({
   ),
 });
 
-export const FLAG = { green: 1, caution: 2, red: 3, checkered: 4, warmup: 8, inactive: 9 } as const;
 export const RUN_TYPE_RACE = 3;
 
 export const feed = {

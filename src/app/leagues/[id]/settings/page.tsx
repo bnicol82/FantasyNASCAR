@@ -1,0 +1,52 @@
+import type { Metadata } from "next";
+import { duration, plural } from "@/lib/format";
+import { FORMAT_INFO, garageSlots } from "@/lib/game/settings";
+import { ScoringSummary } from "@/components/rules-fields";
+import { db } from "@/lib/db";
+import { requireMember, rulesLocked } from "@/lib/services/leagues";
+import { InviteBox, LeagueDanger, RulesEditor, TeamList } from "./manage";
+
+export const metadata: Metadata = { title: "League" };
+
+export default async function SettingsPage({ params }: { params: Promise<{ id: string }> }) {
+  const { league, team, teams, isCommissioner } = await requireMember((await params).id);
+  const s = league.settings;
+  const [locked, draft] = await Promise.all([
+    rulesLocked(league),
+    league.format === "season_draft" ? db.query.drafts.findFirst({ where: (d, { and, eq, isNull }) => and(eq(d.leagueId, league.id), isNull(d.raceId)) }) : undefined,
+  ]);
+  const slots = garageSlots(s);
+  const rules: [string, string][] = [
+    ["Format", FORMAT_INFO[league.format].name],
+    ["Counts from", `Race ${league.startWeek}`],
+    ["Starters", String(s.starters)],
+    ["Garage", slots ? `${plural(slots, "driver")}, swaps close when stage 3 starts` : "Not used"],
+    ...(league.format === "season_draft" ? ([["Bench", String(s.bench)], ["Free agents", s.freeAgents ? "Open all season" : "Not allowed"]] as [string, string][]) : []),
+    ...(league.format === "weekly_starts" ? ([["Starts per driver", s.startCap.enabled ? `${s.startCap.max}${s.startCap.resetForPlayoffs ? ", reset for the postseason" : " for the season"}` : "Unlimited"]] as [string, string][]) : []),
+    ...(league.format === "weekly_draft" ? ([["Draft opens", `${plural(s.draft.hoursBeforeRace, "hour")} before each race`], ["Draft order", { random: "Random", rotate: "Rotates each week", reverse_standings: "Last place picks first" }[s.draft.order]]] as [string, string][]) : []),
+    ...(league.format !== "weekly_starts" ? ([["Time per pick", duration(s.draft.pickSeconds)]] as [string, string][]) : []),
+    ["Missed lineups", s.carryOver ? "Last week's lineup runs again" : league.format === "weekly_starts" ? "Score zero" : "Filled from your drivers"],
+  ];
+  return (
+    <div className="mx-auto max-w-6xl space-y-8 px-4 py-6">
+      <InviteBox code={league.inviteCode} open={teams.length < league.maxTeams && !(league.format === "season_draft" && draft?.status !== "scheduled")} spots={league.maxTeams - teams.length} />
+      <div className="grid gap-8 lg:grid-cols-2">
+        <TeamList leagueId={league.id} myTeamId={team.id} commissionerId={league.commissionerId} isCommissioner={isCommissioner} teams={teams.map((t) => ({ id: t.id, name: t.name, manager: t.managerName, userId: t.userId }))} />
+        <section aria-labelledby="rules">
+          <h2 id="rules" className="display mb-3 text-3xl uppercase">Rules</h2>
+          <dl className="panel divide-y divide-line px-4">
+            {rules.map(([k, v]) => <div key={k} className="flex justify-between gap-4 py-2"><dt className="text-muted">{k}</dt><dd className="text-right font-semibold">{v}</dd></div>)}
+          </dl>
+          <h2 className="display mt-6 mb-3 text-3xl uppercase">Scoring</h2>
+          <div className="panel px-4 py-2"><ScoringSummary scoring={league.scoring} /></div>
+        </section>
+      </div>
+      {isCommissioner && (
+        <>
+          <RulesEditor leagueId={league.id} format={league.format} locked={locked} name={league.name} rules={{ settings: league.settings, scoring: league.scoring, maxTeams: league.maxTeams, draftAt: draft?.scheduledAt?.toISOString() ?? null }} />
+          <LeagueDanger leagueId={league.id} name={league.name} />
+        </>
+      )}
+    </div>
+  );
+}

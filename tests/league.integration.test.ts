@@ -57,6 +57,17 @@ describe.skipIf(!url)("leagues, end to end", () => {
   const raceRow = async (id: number) => (await m.db.query.races.findFirst({ where: eq(m.races.id, id) }))!;
   const lineupOf = (teamId: string, raceId: number) => m.db.query.lineups.findFirst({ where: and(eq(m.lineups.teamId, teamId), eq(m.lineups.raceId, raceId)) });
 
+  it("syncs several races at once without deadlocking on their shared drivers", async () => {
+    const done = (await m.getPointsRaces(1, season)).filter((r) => r.status === "final");
+    for (let i = 0; i < 25; i++) {
+      // Start from an empty table, as after a first deploy, so every sync inserts the same new drivers.
+      await m.db.delete(m.raceEntries);
+      await m.db.delete(m.drivers);
+      await Promise.all([...done, ...done].map((r) => m.syncWeekend(r)));
+    }
+    await m.syncWeekend(await raceRow(nextRace.id));
+  }, 20_000);
+
   it("imports the schedule, results and the next entry list", async () => {
     const points = await m.getPointsRaces(1, season);
     expect(points).toHaveLength(36);

@@ -1,6 +1,7 @@
 import { and, asc, desc, eq, gte, inArray, isNull, lt, lte, ne, or, sql } from "drizzle-orm";
 import { db, drivers, raceEntries, races, syncState } from "@/lib/db";
-import { FLAG, FeedError, feed } from "./feed";
+import { FeedError, feed } from "./feed";
+import { FLAG } from "./flags";
 import { cleanName, lapsLedCount, makeName, parseSchedule, readLive } from "./parse";
 
 type Race = typeof races.$inferSelect;
@@ -72,15 +73,19 @@ export async function syncDriverPhotos() {
   }
   if (seen.size) {
     const values = sql.join([...seen].map(([id, url]) => sql`(${id}::int, ${url}::text)`), sql`, `);
-    await db.execute(sql`update drivers set photo_url = v.url from (values ${values}) as v(id, url) where drivers.id = v.id`);
+    await db.execute(sql`update drivers set photo_url = v.url from (values ${values}) as v(id, url) where drivers.id = v.id and drivers.photo_url is distinct from v.url`);
   }
   return seen.size;
 }
 
 /* ---------- results ---------- */
 
+/**
+ * Several races sync at once and share most of their drivers. Writing rows in one fixed order means two syncs can
+ * wait for each other but never deadlock.
+ */
 async function upsertDrivers(rows: { id: number; name: string }[]) {
-  const values = [...new Map(rows.map((r) => [r.id, r])).values()].map((r) => {
+  const values = [...new Map(rows.map((r) => [r.id, r])).values()].sort((a, b) => a.id - b.id).map((r) => {
     const n = cleanName(r.name);
     return { id: r.id, fullName: n.full, firstName: n.first, lastName: n.last };
   });
@@ -90,6 +95,8 @@ async function upsertDrivers(rows: { id: number; name: string }[]) {
     set: { fullName: excluded("full_name"), firstName: excluded("first_name"), lastName: excluded("last_name") },
   });
 }
+
+const byDriver = (a: EntryInsert, b: EntryInsert) => a.driverId - b.driverId;
 
 const stagesByDriver = (race: Race, stages: { stage: number; results: { driverId: number; position: number }[] }[]) => {
   const out = new Map<number, Record<string, number>>();
@@ -150,7 +157,7 @@ export async function syncWeekend(race: Race) {
     disqualified: r.disqualified,
     bestLapTime: bestLaps.get(r.driver_id) ?? null,
     officialPoints: finished ? r.points_earned : null,
-  }));
+  })).sort(byDriver);
 
   await db.transaction(async (tx) => {
     // A withdrawn car must not linger on the entry list or in the results.
@@ -234,7 +241,7 @@ async function syncLive(race: Race) {
       stages: stages.get(v.driver.driver_id) ?? {},
       pole: v.starting_position === 1,
       bestLapTime: v.best_lap_time || null,
-    }));
+    })).sort(byDriver);
     await db.insert(raceEntries).values(rows).onConflictDoUpdate({
       target: [raceEntries.raceId, raceEntries.driverId],
       set: {

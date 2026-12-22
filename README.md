@@ -1,0 +1,73 @@
+# Fantasy NASCAR
+
+Private fantasy leagues for NASCAR's Cup, O'Reilly and Truck series, with live scoring, in-race garage swaps, and dark and light modes.
+
+**League formats**
+
+- **Season draft**: each driver belongs to one team all year. Draft once, then set a lineup every week. Free agents are optional.
+- **Weekly starts**: pick anyone each week, but each driver can only start a limited number of times (10 by default).
+- **Weekly draft**: rosters reset, and everyone drafts again before each race.
+
+**Garage**: park a backup driver, then swap them in for a starter during the race. Swaps close for good when stage 3 starts.
+
+**Scoring**: NASCAR's own points, a ready-made stats system, or your own numbers for laps completed, laps led, every finishing position, win/top 3/top 5/top 10 bonuses, stage points, stage wins, poles, positions gained, fastest lap and DNFs.
+
+## Deploy to Vercel with Neon
+
+1. In Vercel, import this repository.
+2. Open **Storage**, choose **Neon**, create a database and connect it to the project. That sets `DATABASE_URL`.
+3. In **Settings, Environment Variables**, add `BETTER_AUTH_SECRET` and `CRON_SECRET`. Use a different random value for each (`openssl rand -base64 32`).
+4. Redeploy. The build creates the tables, and the schedule and results load on the first visits.
+
+If you skip a step, the site shows what's missing.
+
+| Variable | Needed | What it does |
+| --- | --- | --- |
+| `DATABASE_URL` | Yes | Postgres connection string |
+| `BETTER_AUTH_SECRET` | Yes | Signs login sessions |
+| `CRON_SECRET` | Recommended | Lets the daily refresh in `vercel.json` run |
+| `BETTER_AUTH_URL` | Custom domains | The site's full address |
+| `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | No | Turns on "Continue with Google" |
+
+## Run it locally
+
+You need Node 22 or later and a Postgres database.
+
+```sh
+npm install
+cp .env.example .env.local   # fill in DATABASE_URL and BETTER_AUTH_SECRET
+npm run db:migrate
+npm run sync                 # optional: load the whole season now
+npm run dev
+```
+
+### Try a race without waiting for Sunday
+
+The simulator serves a made-up season in the same shape as NASCAR's feed. Use an empty database for it.
+
+```sh
+# in .env.local: NASCAR_FEED_BASE=http://localhost:4010
+npm run sim:feed    # leave running
+npm run sim:seed    # demo leagues; sign in as demo@example.com / demo-password
+npm run dev
+```
+
+`http://localhost:4010/sim?lap=120` jumps the race to a lap, `?lap=auto` lets it run, and `?offline=true` simulates an outage.
+
+## Checks
+
+```sh
+npm run lint && npm run typecheck && npm test
+```
+
+Tests that play whole leagues need a throwaway database, which they **erase**: `TEST_DATABASE_URL=postgres://… npm test`.
+
+## How it works
+
+- **Data** comes from the public JSON files behind nascar.com (`cf.nascar.com`). They're undocumented, so NASCAR could change them; everything that reads them is in `src/lib/nascar/`.
+- **Refreshing**: there's no always-on worker. Page views refresh stale data in the background, open race pages poll every 12 seconds, and a daily job covers quiet days.
+- **Garage lock**: every swap asks NASCAR for the current lap first. If the feed can't confirm that stage 3 hasn't started, the swap is refused.
+- **Scores** are worked out from stored results each time, so later penalties and corrections carry through on their own.
+- **Rules** (scoring, drafts, lineups, garage) are plain functions in `src/lib/game/`, separate from the database and the UI.
+
+An independent project, not affiliated with NASCAR.

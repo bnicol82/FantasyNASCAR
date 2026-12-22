@@ -83,7 +83,7 @@ export function createSim(opts: SimOptions) {
     if (r.index < opts.completed) return r.laps;
     if (r.index > opts.completed) return -1;
     if (heldLap != null) return heldLap;
-    return Math.min(r.laps, Math.floor((Date.now() - r.at.getTime()) / opts.lapMs));
+    return Math.max(-1, Math.min(r.laps, Math.floor((Date.now() - r.at.getTime()) / opts.lapMs)));
   };
 
   const cache = new Map<number, ReturnType<typeof runRace>>();
