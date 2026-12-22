@@ -1,0 +1,84 @@
+import { garageSlots, type LeagueFormat, type LeagueSettings } from "./settings";
+
+export type Lineup = { starters: number[]; garage: number[] };
+
+export type LineupContext = {
+  settings: LeagueSettings;
+  /** Drivers this team may use for the race. */
+  eligible: Set<number>;
+  /** Starts already used by this team in the current cap period, not counting this race. */
+  startsUsed: Map<number, number>;
+};
+
+export function startsLeft(ctx: Pick<LineupContext, "settings" | "startsUsed">, driverId: number): number | null {
+  const { startCap } = ctx.settings;
+  if (!startCap.enabled) return null;
+  return Math.max(0, startCap.max - (ctx.startsUsed.get(driverId) ?? 0));
+}
+
+/** Returns a message for the first problem found, or null when the lineup is legal. */
+export function validateLineup(
+  lineup: Lineup,
+  ctx: LineupContext,
+  nameOf: (driverId: number) => string = (id) => `Driver ${id}`,
+): string | null {
+  const { settings } = ctx;
+  const all = [...lineup.starters, ...lineup.garage];
+  if (lineup.starters.length > settings.starters) return `You can start ${settings.starters} drivers.`;
+  const slots = garageSlots(settings);
+  if (lineup.garage.length > slots) {
+    return slots ? `Your garage holds ${slots} driver${slots === 1 ? "" : "s"}.` : "This league doesn't use a garage.";
+  }
+  if (new Set(all).size !== all.length) return "Each driver can only be in your lineup once.";
+  for (const id of all) {
+    if (!ctx.eligible.has(id)) return `${nameOf(id)} isn't available to your team for this race.`;
+    // Garage drivers need a start in reserve too, because a swap spends one.
+    if (startsLeft(ctx, id) === 0) return `${nameOf(id)} has no starts left.`;
+  }
+  return null;
+}
+
+/** Trade a starter for a garage driver. The rest of the lineup keeps its order. */
+export function swapGarage(lineup: Lineup, starterId: number, garageId: number): Lineup {
+  if (!lineup.starters.includes(starterId)) throw new Error("That driver isn't one of your starters.");
+  if (!lineup.garage.includes(garageId)) throw new Error("That driver isn't in your garage.");
+  return {
+    starters: lineup.starters.map((d) => (d === starterId ? garageId : d)),
+    garage: lineup.garage.map((d) => (d === garageId ? starterId : d)),
+  };
+}
+
+/**
+ * Lineup for a team that never set one.
+ * Drafted leagues fill from the drivers the team owns, since those are theirs anyway.
+ * Weekly starts leagues only reuse last week's picks, and only when the league allows it, because choosing
+ * drivers for someone would spend their limited starts.
+ */
+export function defaultLineup(input: {
+  format: LeagueFormat;
+  ctx: LineupContext;
+  previous: Lineup | null;
+  /** Drivers to fill from, best first. For drafts this is pick order or season rank. */
+  owned: number[];
+}): Lineup | null {
+  const { format, ctx, previous, owned } = input;
+  const usable = (id: number) => ctx.eligible.has(id) && startsLeft(ctx, id) !== 0;
+  const slots = garageSlots(ctx.settings);
+
+  if (format === "weekly_starts") {
+    if (!ctx.settings.carryOver || !previous) return null;
+    const starters = previous.starters.filter(usable).slice(0, ctx.settings.starters);
+    const garage = previous.garage.filter((d) => usable(d) && !starters.includes(d)).slice(0, slots);
+    return starters.length || garage.length ? { starters, garage } : null;
+  }
+
+  const keep = ctx.settings.carryOver && previous ? previous : { starters: [], garage: [] };
+  const starters = keep.starters.filter(usable).slice(0, ctx.settings.starters);
+  const garage = keep.garage.filter((d) => usable(d) && !starters.includes(d)).slice(0, slots);
+  for (const id of owned.filter(usable)) {
+    if (starters.includes(id) || garage.includes(id)) continue;
+    if (starters.length < ctx.settings.starters) starters.push(id);
+    else if (garage.length < slots) garage.push(id);
+  }
+  return starters.length || garage.length ? { starters, garage } : null;
+}
