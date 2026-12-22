@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useCallback, useState } from "react";
 import { plateColors } from "@/lib/team-colors";
 
 type Plate = { car: string; team: string | null };
@@ -20,13 +20,15 @@ export function NumberPlate({ car, team, size = "md" }: Plate & { size?: keyof t
 export function DriverPhoto({ photo, car, team, className = "" }: Plate & { photo: string | null; className?: string }) {
   const [failed, setFailed] = useState(false);
   const [bg, fg] = plateColors(team, car);
+  // A photo can fail before React is listening for errors, so look once when it mounts too.
+  const checkLoaded = useCallback((img: HTMLImageElement | null) => { if (img?.complete && img.naturalWidth === 0) setFailed(true); }, []);
   return (
     <span className={`relative block overflow-hidden ${className}`} style={{ background: `linear-gradient(160deg, ${bg}, color-mix(in srgb, ${bg} 55%, #0a0e12))` }} aria-hidden>
       <span className="display absolute -bottom-3 left-2 text-[5.5rem] leading-none" style={{ color: fg, opacity: photo && !failed ? 0.25 : 0.95 }}>
         {car}
       </span>
       {photo && !failed && (
-        <img src={photo} alt="" loading="lazy" referrerPolicy="no-referrer" onError={() => setFailed(true)} className="absolute inset-0 size-full object-cover object-top" />
+        <img ref={checkLoaded} src={photo} alt="" loading="lazy" referrerPolicy="no-referrer" onError={() => setFailed(true)} className="absolute inset-0 size-full object-cover object-top" />
       )}
     </span>
   );
