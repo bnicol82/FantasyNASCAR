@@ -19,11 +19,12 @@ describe.skipIf(!url)("leagues, end to end", () => {
   let nextRace: { id: number; week: number | null };
 
   async function load() {
-    const [dbm, sync, leagues, drafts, lineups, scores, races, settings, scoring] = await Promise.all([
+    const [dbm, sync, leagues, drafts, lineups, scores, races, settings, scoring, starts, driver, news] = await Promise.all([
       import("@/lib/db"), import("@/lib/nascar/sync"), import("@/lib/services/leagues"), import("@/lib/services/drafts"),
       import("@/lib/services/lineups"), import("@/lib/services/scores"), import("@/lib/services/races"), import("@/lib/game/settings"), import("@/lib/game/scoring"),
+      import("@/lib/services/starts"), import("@/lib/services/drivers"), import("@/lib/services/news"),
     ]);
-    return { ...dbm, ...sync, ...leagues, ...drafts, ...lineups, ...scores, ...races, ...settings, ...scoring };
+    return { ...dbm, ...sync, ...leagues, ...drafts, ...lineups, ...scores, ...races, ...settings, ...scoring, ...starts, ...driver, ...news };
   }
 
   beforeAll(async () => {
@@ -83,6 +84,24 @@ describe.skipIf(!url)("leagues, end to end", () => {
     expect(entries.reduce((n, e) => n + e.entry.lapsLed, 0)).toBe(200);
     // Next year's schedule isn't published yet; that must not count as a failure of this year's.
     expect((await m.syncHealth()).error).toBeNull();
+  });
+
+  it("shows a driver's results newest first, with news that mentions them", async () => {
+    const view = (await m.getDriverView(4113))!;
+    expect(view).toMatchObject({ series: 1, seriesIds: [1], season, car: "7", driver: { fullName: "Daniel Suárez" } });
+    expect(view.results.map((r) => r.race.week)).toEqual([3, 2, 1]);
+    expect(view.results.reduce((sum, r) => sum + r.points!, 0)).toBe(view.summary!.points);
+    expect(await m.getDriverView(1)).toBeNull();
+    expect(await m.getDriverView(Number.NaN)).toBeNull();
+    const news = await m.getDriverNews(view.driver.fullName);
+    expect(news).toHaveLength(3);
+    expect(news[0]!.publishedAt.getTime()).toBeGreaterThan(news[1]!.publishedAt.getTime());
+    expect(news.every((s) => s.title.includes("Suárez"))).toBe(true);
+    // Reading the feeds again adds nothing new.
+    const count = () => m.db.$count(m.newsStories);
+    const before = await count();
+    await m.refreshAll({ force: true });
+    expect(await count()).toBe(before);
   });
 
   it("enforces invites and league size", async () => {
@@ -172,6 +191,9 @@ describe.skipIf(!url)("leagues, end to end", () => {
     const ann = starts.team("ann");
     await m.saveLineup(starts.l, ann, nextRace.id, { starters: [a, b], garage: [c] });
 
+    const board = async () => (await m.getLeagueStarts(starts.l, starts.teams.map((t) => t.id))).teams.get(ann)!;
+    expect(await board()).toEqual([]);
+
     // Green flag. Phoenix-style stages: 60, 125, 127, so stage 3 starts after lap 185.
     await setStart(nextRace.id, -5);
     // These teams joined seconds ago; a team that joins after the green flag rightly gets no lineup.
@@ -211,6 +233,12 @@ describe.skipIf(!url)("leagues, end to end", () => {
     expect(expected).toBeGreaterThan(0);
     expect(byRace.get(nextRace.id)!.get(ann)!.points).toBe(expected);
     expect(standings[0]).toMatchObject({ teamId: ann, points: expected, wins: 1, rank: 1 });
+    // Everyone can now see who ran, after the garage swaps, and nothing about next week.
+    const next = (await m.getPointsRaces(1, season))[4]!;
+    await m.saveLineup(starts.l, ann, next.id, { starters: [b, d], garage: [] });
+    const cap = starts.l.settings.startCap.max;
+    expect((await board()).map((r) => [r.driverId, r.count, r.left]).sort()).toEqual([[b, 1, cap - 1], [c, 1, cap - 1]].sort());
+    expect((await board()).find((r) => r.driverId === b)).toMatchObject({ races: [{ week: 4, finish: stats.get(b)!.finish }] });
     // Nobody's capped starts get spent for them.
     expect(await lineupOf(starts.team("ben"), nextRace.id)).toBeUndefined();
 

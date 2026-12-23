@@ -26,7 +26,7 @@ export default async function StandingsPage({ params }: { params: Promise<{ id: 
               {standings.map((s) => (
                 <tr key={s.teamId} className={s.teamId === team.id ? "bg-you" : ""}>
                   <td className="td display text-3xl">{s.rank}</td>
-                  <td className="td"><span className="block font-bold">{byId.get(s.teamId)?.name}</span><span className="block text-sm text-muted">{byId.get(s.teamId)?.managerName}</span></td>
+                  <td className="td"><Link href={`/leagues/${league.id}/starts?team=${s.teamId}`} className="block font-bold underline-offset-4 hover:text-action hover:underline">{byId.get(s.teamId)?.name}</Link><span className="block text-sm text-muted">{byId.get(s.teamId)?.managerName}</span></td>
                   <td className="td display text-right text-3xl">{points(s.points)}</td>
                   <td className="td text-right text-muted">{s.behind ? `-${points(s.behind)}` : "Leader"}</td>
                   <td className="td hidden text-right sm:table-cell">{s.wins}</td>

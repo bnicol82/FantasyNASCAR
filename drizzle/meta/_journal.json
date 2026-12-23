@@ -15,6 +15,13 @@
       "when": 1797982489609,
       "tag": "0001_start_tbd",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1798030327792,
+      "tag": "0002_driver_news",
+      "breakpoints": true
     }
   ]
 }

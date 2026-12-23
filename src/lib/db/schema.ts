@@ -84,6 +84,8 @@ export const drivers = pgTable("drivers", {
   firstName: text("first_name").notNull(),
   lastName: text("last_name").notNull(),
   photoUrl: text("photo_url"),
+  /** The driver's page on nascar.com. */
+  pageUrl: text("page_url"),
 });
 
 export const races = pgTable(
@@ -140,6 +142,22 @@ export const raceEntries = pgTable(
     officialPoints: integer("official_points"),
   },
   (t) => [primaryKey({ columns: [t.raceId, t.driverId] }), index("race_entries_driver_idx").on(t.driverId)],
+);
+
+/** Headlines from public news feeds. Only the headline and link are shown; the story stays on the publisher's site. */
+export const newsStories = pgTable(
+  "news_stories",
+  {
+    /** The link without its tracking parameters, so a story listed by two feeds is kept once. */
+    id: text("id").primaryKey(),
+    source: text("source").notNull(),
+    title: text("title").notNull(),
+    url: text("url").notNull(),
+    /** Headline, summary and tags as plain lowercase words, for finding a driver's name. */
+    words: text("words").notNull(),
+    publishedAt: ts("published_at").notNull(),
+  },
+  (t) => [index("news_stories_published_idx").on(t.publishedAt)],
 );
 
 /** Remembers when each background refresh last ran, so requests don't repeat each other's work. */

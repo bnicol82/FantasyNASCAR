@@ -65,6 +65,8 @@ Tests that play whole leagues need a throwaway database, which they **erase**: `
 ## How it works
 
 - **Data** comes from the public JSON files behind nascar.com (`cf.nascar.com`). They're undocumented, so NASCAR could change them; everything that reads them is in `src/lib/nascar/`.
+- **News** on driver pages comes from the RSS feeds of Yahoo Sports, ESPN, Motorsport.com and Frontstretch. The app shows headlines and links to the story. To add a source, see `src/lib/news/sync.ts`.
+- **Starts** by other teams are counted only once a race's lineups have locked, so nobody's upcoming lineup leaks.
 - **Refreshing**: there's no always-on worker. Page views refresh stale data in the background, open race pages poll every 12 seconds, and a daily job covers quiet days.
 - **Garage lock**: every swap asks NASCAR for the current lap first. If the feed can't confirm that stage 3 hasn't started, the swap is refused.
 - **Scores** are worked out from stored results each time, so later penalties and corrections carry through on their own.

@@ -1,6 +1,8 @@
 import { and, asc, desc, eq, gte, inArray, isNull, lt, lte, ne, or, sql } from "drizzle-orm";
 import { db, drivers, raceEntries, races, syncState } from "@/lib/db";
-import { FeedError, feed, RUN_TYPE_RACE } from "./feed";
+import { refreshNews } from "@/lib/news/sync";
+import { claim, track } from "@/lib/sync-state";
+import { feed, RUN_TYPE_RACE } from "./feed";
 import { FLAG } from "./flags";
 import { cleanName, lapsLedCount, makeName, parseSchedule, readLive, stageLengths } from "./parse";
 
@@ -11,35 +13,6 @@ const excluded = (column: string) => sql.raw(`excluded."${column}"`);
 const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;
 const DAY = 24 * HOUR;
-
-/* ---------- coordination ---------- */
-
-/** Claim a refresh. Only one caller gets `true` per interval, however many requests arrive together. */
-async function claim(key: string, everyMs: number): Promise<boolean> {
-  const rows = await db
-    .insert(syncState)
-    .values({ key, attemptedAt: new Date() })
-    .onConflictDoUpdate({
-      target: syncState.key,
-      set: { attemptedAt: new Date() },
-      setWhere: lt(syncState.attemptedAt, new Date(Date.now() - everyMs)),
-    })
-    .returning({ key: syncState.key });
-  return rows.length > 0;
-}
-
-async function track<T>(key: string, work: () => Promise<T>): Promise<T | null> {
-  try {
-    const result = await work();
-    await db.update(syncState).set({ succeededAt: new Date(), error: null }).where(eq(syncState.key, key));
-    return result;
-  } catch (error) {
-    const message = error instanceof Error ? error.message : String(error);
-    if (!(error instanceof FeedError)) console.error(`[sync] ${key}`, error);
-    await db.update(syncState).set({ error: message.slice(0, 500) }).where(eq(syncState.key, key));
-    return null;
-  }
-}
 
 /* ---------- schedule and drivers ---------- */
 
@@ -65,17 +38,20 @@ export async function syncSchedule(season: number) {
   return rows.length;
 }
 
-export async function syncDriverPhotos() {
+/** Portraits and links to each driver's page on nascar.com. */
+export async function syncDriverProfiles() {
   const known = new Set((await db.select({ id: drivers.id }).from(drivers)).map((d) => d.id));
-  const seen = new Map<number, string>();
+  const seen = new Map<number, { photo: string | null; page: string | null }>();
   for (const d of await feed.drivers()) {
     // "Image" is usually the driver's helmet, so it's the last choice.
     const photo = [d.Firesuit_Image, d.Image_Transparent, d.Image].find((u) => /^https:\/\//.test(u) && !/default\.|silhouette/i.test(u));
-    if (photo && known.has(d.Nascar_Driver_ID)) seen.set(d.Nascar_Driver_ID, photo);
+    const page = /^https:\/\/www\.nascar\.com\//.test(d.Driver_Page) ? d.Driver_Page : null;
+    if ((photo || page) && known.has(d.Nascar_Driver_ID)) seen.set(d.Nascar_Driver_ID, { photo: photo ?? null, page });
   }
   if (seen.size) {
-    const values = sql.join([...seen].map(([id, url]) => sql`(${id}::int, ${url}::text)`), sql`, `);
-    await db.execute(sql`update drivers set photo_url = v.url from (values ${values}) as v(id, url) where drivers.id = v.id and drivers.photo_url is distinct from v.url`);
+    const values = sql.join([...seen].map(([id, { photo, page }]) => sql`(${id}::int, ${photo}::text, ${page}::text)`), sql`, `);
+    // A listing that has lost its photo or link keeps the last one we saw.
+    await db.execute(sql`update drivers set photo_url = coalesce(v.photo, photo_url), page_url = coalesce(v.page, page_url) from (values ${values}) as v(id, photo, page) where drivers.id = v.id`);
   }
   return seen.size;
 }
@@ -322,6 +298,8 @@ async function racesNeedingData(limit: number) {
  */
 export async function refreshAll({ budgetMs = 40_000, force = false } = {}) {
   const deadline = Date.now() + budgetMs;
+  // Runs alongside, so a slow news site can't hold up race results.
+  const news = refreshNews(force).catch((e) => console.error("[news]", e));
   await refreshSchedules(force);
   const queue = await racesNeedingData(250);
   let done = 0;
@@ -337,7 +315,8 @@ export async function refreshAll({ budgetMs = 40_000, force = false } = {}) {
       }
     }),
   );
-  if (Date.now() < deadline && (await claim("driver-photos", 20 * HOUR))) await track("driver-photos", syncDriverPhotos);
+  if (Date.now() < deadline && (await claim("driver-profiles", 20 * HOUR))) await track("driver-profiles", syncDriverProfiles);
+  await news;
   return { racesRefreshed: done, remaining: queue.length };
 }
 

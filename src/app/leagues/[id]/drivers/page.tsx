@@ -18,10 +18,11 @@ export default async function LeagueDriversPage({ params }: { params: Promise<{ 
     <div className="mx-auto max-w-6xl px-4 py-6">
       <h2 className="display text-3xl uppercase">Drivers</h2>
       <p className="mt-1 mb-4 text-muted">
-        {pool.statsSeason} season stats, ranked by NASCAR points.
+        {pool.statsSeason} season stats, ranked by NASCAR points. Pick a driver for news and race results.
         {drafted && league.settings.freeAgents && " Add any driver nobody owns. Moves take effect from the next race."}
       </p>
       <DriverTable
+        base={`/leagues/${league.id}/drivers`}
         drivers={pool.drivers.map((d) => {
           const owner = owners.get(d.id);
           return { ...d, owner: drafted ? (owner ? { id: owner, name: names.get(owner) ?? "" } : null) : undefined };

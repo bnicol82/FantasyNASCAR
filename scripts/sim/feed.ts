@@ -215,6 +215,19 @@ export function createSim(opts: SimOptions) {
     return undefined;
   }
 
+  /** Made-up headlines in the shape of the news feeds. The links look right but lead nowhere. */
+  function news(file: string) {
+    const hosts = ["sports.yahoo.com", "www.espn.com", "frontstretch.com", "www.motorsport.com"];
+    const offset = ["yahoo", "espn", "frontstretch", "motorsport"].findIndex((id) => file.startsWith(id));
+    const host = hosts[offset]!;
+    const lines = ["%s looks for speed at the next stop", "What %s said after a long night", "Why %s's crew chief likes the new package"];
+    const items = FIELD.filter((_, i) => i % 4 === offset).flatMap((c, i) => lines.map((line, j) => {
+      const at = new Date(Date.now() - (i * 5 + j * 30) * 3_600_000);
+      return `<item><title><![CDATA[${line.replace("%s", c.name.replace(/ #|\(i\)/, ""))}]]></title><link>https://${host}/simulated/${c.id}-${j}</link><description>Simulated story.</description><pubDate>${at.toUTCString()}</pubDate></item>`;
+    }));
+    return `<?xml version="1.0" encoding="UTF-8"?><rss version="2.0"><channel><title>Simulated</title>${items.join("")}</channel></rss>`;
+  }
+
   const server: Server = createServer((req, res) => {
     const url = new URL(req.url ?? "/", "http://sim");
     const send = (status: number, body: unknown) => {
@@ -229,6 +242,10 @@ export function createSim(opts: SimOptions) {
       return send(200, { race: r.name, raceId: r.id, laps: r.laps, stages: r.stages, startsAt: r.at, lap: leaderLap(r), offline });
     }
     if (offline) return send(503, { error: "simulated outage" });
+    if (url.pathname.startsWith("/news/")) {
+      res.writeHead(200, { "content-type": "application/rss+xml" });
+      return res.end(news(url.pathname.slice(6)));
+    }
     const body = respond(url.pathname);
     return body === undefined ? send(404, { error: "not found" }) : send(200, body);
   });

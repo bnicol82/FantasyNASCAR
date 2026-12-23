@@ -4,7 +4,7 @@ import { z } from "zod";
  * NASCAR's public JSON feeds, the same ones nascar.com reads. They are undocumented, so every
  * field we rely on is parsed here and nowhere else. If NASCAR changes something, this is the file to fix.
  */
-const BASE = (process.env.NASCAR_FEED_BASE ?? "https://cf.nascar.com").replace(/\/$/, "");
+const BASE = (process.env.NASCAR_FEED_BASE || "https://cf.nascar.com").replace(/\/$/, "");
 
 export class FeedError extends Error {
   constructor(message: string, readonly status?: number) {
@@ -140,6 +140,7 @@ const driversFeed = z.object({
       Image: str,
       Firesuit_Image: str,
       Image_Transparent: str,
+      Driver_Page: str,
     }),
   ),
 });

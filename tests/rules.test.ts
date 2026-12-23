@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { autoPick, teamOnClock, weeklyOrder } from "@/lib/game/draft";
 import { defaultLineup, swapGarage, validateLineup, type LineupContext } from "@/lib/game/lineup";
+import { countStarts } from "@/lib/game/starts";
 import { garageWindow, LIVE_FRESH_MS, lineupLocked, stageForLap, type RaceClock } from "@/lib/game/race-window";
 import { DEFAULT_SETTINGS } from "@/lib/game/settings";
 
@@ -74,6 +75,24 @@ describe("garage window", () => {
 
   it("derives the stage from the lap count", () => {
     expect([0, 64, 65, 130, 200].map((l) => stageForLap([65, 65, 70], l))).toEqual([1, 1, 2, 3, 3]);
+  });
+});
+
+describe("starts by team", () => {
+  const now = new Date("2027-03-01T00:00:00Z");
+  const race = (id: number, days: number, status: RaceClock["status"]) =>
+    ({ id, status, scheduledAt: new Date(now.getTime() + days * 86_400_000), currentLap: 0, currentStage: null, stageLaps: [], liveCheckedAt: null });
+  const races = [race(3, 7, "scheduled"), race(2, 0, "scheduled"), race(1, -7, "final")];
+
+  it("counts locked races only, so nobody sees an upcoming lineup", () => {
+    const starts = countStarts(races, [
+      { teamId: "a", raceId: 1, starters: [5, 11] }, { teamId: "a", raceId: 2, starters: [5] }, { teamId: "a", raceId: 3, starters: [5, 24] },
+      { teamId: "b", raceId: 3, starters: [9] },
+    ], now);
+    expect(starts.get("a")!.get(5)!.map((r) => r.id)).toEqual([1, 2]);
+    expect(starts.get("a")!.get(11)!.map((r) => r.id)).toEqual([1]);
+    expect(starts.get("a")!.has(24)).toBe(false);
+    expect(starts.has("b")).toBe(false);
   });
 });
 

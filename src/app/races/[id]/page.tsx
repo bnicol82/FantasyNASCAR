@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import Link from "next/link";
 import { notFound } from "next/navigation";
 import { NumberPlate } from "@/components/driver";
 import { RaceBanner } from "@/components/race-banner";
@@ -35,7 +36,7 @@ export default async function RacePage(props: Props) {
                 {entries.map(({ entry, driver }) => (
                   <tr key={driver.id}>
                     {ran && <td className="td display text-2xl">{entry.finish ?? "–"}</td>}
-                    <td className="td"><span className="flex items-center gap-3"><NumberPlate car={entry.carNumber} team={entry.team} size="sm" /><span><span className="block font-bold whitespace-nowrap">{driver.fullName}</span><span className="block text-sm whitespace-nowrap text-muted">{entry.team}</span></span></span></td>
+                    <td className="td"><span className="flex items-center gap-3"><NumberPlate car={entry.carNumber} team={entry.team} size="sm" /><span><Link href={`/drivers/${driver.id}?series=${race.seriesId}`} className="block font-bold whitespace-nowrap underline-offset-4 hover:text-action hover:underline">{driver.fullName}</Link><span className="block text-sm whitespace-nowrap text-muted">{entry.team}</span></span></span></td>
                     <td className={`td text-right ${ran ? "hidden sm:table-cell" : ""}`}>{entry.start ?? "–"}</td>
                     {ran && <><td className="td hidden text-right sm:table-cell">{entry.lapsCompleted}</td><td className="td text-right">{entry.lapsLed || "–"}</td>{stages.map((s) => <td key={s} className="td hidden text-right sm:table-cell">{entry.stages[s] ?? "–"}</td>)}<td className="td text-right font-bold">{points(scoreDriver(toStats(entry, awards), SCORING_PRESETS.nascar).total)}</td><td className="td whitespace-nowrap text-muted">{entry.disqualified ? "Disqualified" : entry.status}</td></>}
                   </tr>

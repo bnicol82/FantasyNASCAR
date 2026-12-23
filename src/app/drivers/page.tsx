@@ -11,7 +11,8 @@ export default async function DriversPage({ searchParams }: { searchParams: Prom
   return (
     <div className="mx-auto max-w-6xl px-4 py-8">
       <div className="mb-5 flex flex-wrap items-end justify-between gap-3"><h1 className="display text-5xl uppercase">{pool.statsSeason} drivers</h1><SeriesTabs base="/drivers" active={series} /></div>
-      <DriverTable key={series} drivers={pool.drivers} />
+      <p className="mb-4 text-muted">Pick a driver for news and race results.</p>
+      <DriverTable key={series} drivers={pool.drivers} base="/drivers" query={`?series=${series}`} />
     </div>
   );
 }

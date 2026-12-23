@@ -17,6 +17,7 @@ export function LeagueTabs({ leagueId, drafts }: { leagueId: string; drafts: boo
     { href: base, label: "Lineup" },
     { href: `${base}/scoreboard`, label: "Scoreboard" },
     { href: `${base}/standings`, label: "Standings" },
+    { href: `${base}/starts`, label: "Starts" },
     ...(drafts ? [{ href: `${base}/draft`, label: "Draft" }] : []),
     { href: `${base}/drivers`, label: "Drivers" },
     { href: `${base}/settings`, label: "League" },
@@ -27,7 +28,7 @@ export function LeagueTabs({ leagueId, drafts }: { leagueId: string; drafts: boo
         <Link
           key={t.href}
           href={t.href}
-          aria-current={path === t.href ? "page" : undefined}
+          aria-current={path === t.href || (t.href !== base && path.startsWith(`${t.href}/`)) ? "page" : undefined}
           className="flex h-11 shrink-0 items-center border-b-3 border-transparent px-3 font-semibold text-muted hover:text-ink aria-[current=page]:border-action aria-[current=page]:text-ink"
         >
           {t.label}

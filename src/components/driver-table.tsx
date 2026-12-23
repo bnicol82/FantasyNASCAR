@@ -1,6 +1,7 @@
 "use client";
 
 import { Search } from "lucide-react";
+import Link from "next/link";
 import { useState } from "react";
 import { addDropAction } from "@/app/actions";
 import { points } from "@/lib/format";
@@ -19,8 +20,12 @@ const COLUMNS: { key: Key; label: string; wide?: boolean }[] = [
 ];
 const ASCENDING = new Set<Key>(["rank", "name", "avgFinish"]);
 
-export function DriverTable({ drivers, roster }: {
+export function DriverTable({ drivers, base, query: extra = "", roster }: {
   drivers: TableDriver[];
+  /** Where a driver's page lives, e.g. "/drivers". */
+  base: string;
+  /** Added to each driver link, e.g. "?series=2". */
+  query?: string;
   /** Present in season draft leagues where managers can pick up free agents. */
   roster?: { leagueId: string; myTeamId: string; size: number; canMove: boolean };
 }) {
@@ -76,7 +81,7 @@ export function DriverTable({ drivers, roster }: {
               return (
                 <tr key={d.id} className={isMine ? "bg-you" : ""}>
                   <td className="td display text-xl text-muted">{d.rank}</td>
-                  <td className="td"><span className="flex items-center gap-3"><NumberPlate car={d.car} team={d.team} size="sm" /><span className="min-w-0"><span className="block font-bold whitespace-nowrap">{d.name}</span><span className="block text-sm whitespace-nowrap text-muted"><span className="inline-block max-w-32 truncate align-bottom sm:max-w-none">{d.team}</span>{d.make && <span className="hidden sm:inline">{d.team && ", "}{d.make}</span>}</span></span></span></td>
+                  <td className="td"><span className="flex items-center gap-3"><NumberPlate car={d.car} team={d.team} size="sm" /><span className="min-w-0"><Link href={`${base}/${d.id}${extra}`} className="block font-bold whitespace-nowrap underline-offset-4 hover:text-action hover:underline">{d.name}</Link><span className="block text-sm whitespace-nowrap text-muted"><span className="inline-block max-w-32 truncate align-bottom sm:max-w-none">{d.team}</span>{d.make && <span className="hidden sm:inline">{d.team && ", "}{d.make}</span>}</span></span></span></td>
                   {showOwner && (
                     <td className="td max-w-20 truncate sm:max-w-none">
                       {d.owner ? (isMine ? "You" : d.owner.name) : roster?.canMove ? <button type="button" className="btn btn-quiet btn-sm" onClick={() => { setError(null); setAdding(d); window.scrollTo({ top: 0, behavior: "smooth" }); }}>Add<span className="sr-only"> {d.name}</span></button> : <span className="text-muted">Free agent</span>}
