@@ -1,11 +1,23 @@
 import {
-  boolean, doublePrecision, index, integer, jsonb, pgEnum, pgTable, primaryKey, text, timestamp, unique, uniqueIndex, uuid, bigint,
+  boolean, customType, doublePrecision, index, integer, jsonb, pgEnum, pgTable, primaryKey, text, timestamp, unique, uniqueIndex, uuid, bigint,
 } from "drizzle-orm/pg-core";
+import { sql } from "drizzle-orm";
+import type { ReplaceReason } from "@/lib/game/full-time";
 import type { Pairing } from "@/lib/game/matchups";
 import type { LeagueSettings } from "@/lib/game/settings";
 import type { Scoring } from "@/lib/game/scoring";
+import { openIds, sealIds } from "@/lib/lineup-seal";
 
 const ts = (name: string) => timestamp(name, { withTimezone: true });
+const bytea = customType<{ data: Buffer; driverData: Buffer }>({ dataType: () => "bytea" });
+/** A list of drivers that is encrypted when written and opened when read. An unreadable one comes back empty. */
+const secretDriverIds = customType<{ data: number[]; driverData: unknown }>({
+  dataType: () => "jsonb",
+  toDriver: (ids) => JSON.stringify(sealIds(ids)),
+  fromDriver: (stored) => openIds(stored) ?? [],
+});
+/** Writes the list as is, once it has stopped being a secret. */
+export const openDriverIds = (ids: number[]) => sql`${JSON.stringify(ids)}::jsonb`;
 const createdAt = () => ts("created_at").notNull().defaultNow();
 
 /* ---------- accounts (shape required by Better Auth) ---------- */
@@ -107,6 +119,8 @@ export const races = pgTable(
     distance: doublePrecision("distance").notNull().default(0),
     stageLaps: jsonb("stage_laps").$type<number[]>().notNull().default([]),
     isPlayoff: boolean("is_playoff").notNull().default(false),
+    /** Set when a race is moved to a later time after its lineups had locked. Everyone has seen them, so they stay locked. */
+    lineupsSeen: boolean("lineups_seen").notNull().default(false),
     status: raceStatus("status").notNull().default("scheduled"),
     winnerDriverId: integer("winner_driver_id"),
     currentLap: integer("current_lap").notNull().default(0),
@@ -196,9 +210,33 @@ export const teams = pgTable(
     leagueId: uuid("league_id").notNull().references(() => leagues.id, { onDelete: "cascade" }),
     userId: text("user_id").notNull().references(() => user.id, { onDelete: "cascade" }),
     name: text("name").notNull(),
+    catchphrase: text("catchphrase"),
+    /** A ready-made icon, or the version of the uploaded picture in team_logos. See parseLogo. */
+    logo: text("logo"),
     createdAt: createdAt(),
   },
   (t) => [uniqueIndex("teams_league_user_idx").on(t.leagueId, t.userId), index("teams_user_idx").on(t.userId)],
+);
+
+/** Kept apart from teams, so listing teams never loads the pictures. */
+export const teamLogos = pgTable("team_logos", {
+  teamId: uuid("team_id").primaryKey().references(() => teams.id, { onDelete: "cascade" }),
+  image: bytea("image").notNull(),
+});
+
+/** Drivers a team has named full-time, past and present. */
+export const fullTimeDrivers = pgTable(
+  "full_time_drivers",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    teamId: uuid("team_id").notNull().references(() => teams.id, { onDelete: "cascade" }),
+    driverId: integer("driver_id").notNull().references(() => drivers.id),
+    addedAt: ts("added_at").notNull().defaultNow(),
+    /** Set when the commissioner replaces them. */
+    removedAt: ts("removed_at"),
+    reason: text("reason").$type<ReplaceReason>(),
+  },
+  (t) => [uniqueIndex("full_time_active_idx").on(t.teamId, t.driverId).where(sql`${t.removedAt} is null`)],
 );
 
 export const draftStatus = pgEnum("draft_status", ["scheduled", "live", "paused", "complete"]);
@@ -263,8 +301,9 @@ export const lineups = pgTable(
   {
     teamId: uuid("team_id").notNull().references(() => teams.id, { onDelete: "cascade" }),
     raceId: integer("race_id").notNull().references(() => races.id, { onDelete: "cascade" }),
-    starters: jsonb("starters").$type<number[]>().notNull(),
-    garage: jsonb("garage").$type<number[]>().notNull(),
+    /** Sealed until the race locks, then rewritten in the open by closeRace. */
+    starters: secretDriverIds("starters").notNull(),
+    garage: secretDriverIds("garage").notNull(),
     /** True when the app filled this in because the manager didn't. */
     auto: boolean("auto").notNull().default(false),
     updatedAt: ts("updated_at").notNull().defaultNow(),

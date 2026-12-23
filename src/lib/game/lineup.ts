@@ -8,11 +8,14 @@ export type LineupContext = {
   eligible: Set<number>;
   /** Starts already used by this team in the current cap period, not counting this race. */
   startsUsed: Map<number, number>;
+  /** Drivers whose starts are free for this race. */
+  fullTime?: Set<number>;
 };
 
-export function startsLeft(ctx: Pick<LineupContext, "settings" | "startsUsed">, driverId: number): number | null {
+/** Null means no limit. */
+export function startsLeft(ctx: Pick<LineupContext, "settings" | "startsUsed" | "fullTime">, driverId: number): number | null {
   const { startCap } = ctx.settings;
-  if (!startCap.enabled) return null;
+  if (!startCap.enabled || ctx.fullTime?.has(driverId)) return null;
   return Math.max(0, startCap.max - (ctx.startsUsed.get(driverId) ?? 0));
 }
 

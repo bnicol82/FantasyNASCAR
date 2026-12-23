@@ -5,7 +5,7 @@ import Link from "next/link";
 import { useState } from "react";
 import { addDropAction } from "@/app/actions";
 import { points } from "@/lib/format";
-import { NumberPlate } from "./driver";
+import { CarNumber } from "./driver";
 import { useAction } from "./use-action";
 
 export type TableDriver = {
@@ -81,7 +81,7 @@ export function DriverTable({ drivers, base, query: extra = "", roster }: {
               return (
                 <tr key={d.id} className={isMine ? "bg-you" : ""}>
                   <td className="td display text-xl text-muted">{d.rank}</td>
-                  <td className="td"><span className="flex items-center gap-3"><NumberPlate car={d.car} team={d.team} size="sm" /><span className="min-w-0"><Link href={`${base}/${d.id}${extra}`} className="block font-bold whitespace-nowrap underline-offset-4 hover:text-action hover:underline">{d.name}</Link><span className="block text-sm whitespace-nowrap text-muted"><span className="inline-block max-w-32 truncate align-bottom sm:max-w-none">{d.team}</span>{d.make && <span className="hidden sm:inline">{d.team && ", "}{d.make}</span>}</span></span></span></td>
+                  <td className="td"><span className="flex items-center gap-3"><CarNumber car={d.car} team={d.team} size="sm" /><span className="min-w-0"><Link href={`${base}/${d.id}${extra}`} className="block font-bold whitespace-nowrap underline-offset-4 hover:text-action hover:underline">{d.name}</Link><span className="block text-sm whitespace-nowrap text-muted"><span className="inline-block max-w-32 truncate align-bottom sm:max-w-none">{d.team}</span>{d.make && <span className="hidden sm:inline">{d.team && ", "}{d.make}</span>}</span></span></span></td>
                   {showOwner && (
                     <td className="td max-w-20 truncate sm:max-w-none">
                       {d.owner ? (isMine ? "You" : d.owner.name) : roster?.canMove ? <button type="button" className="btn btn-quiet btn-sm" onClick={() => { setError(null); setAdding(d); window.scrollTo({ top: 0, behavior: "smooth" }); }}>Add<span className="sr-only"> {d.name}</span></button> : <span className="text-muted">Free agent</span>}

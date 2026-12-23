@@ -22,11 +22,11 @@ export function NewLeagueForm({ seasons, userName }: { seasons: { seriesId: numb
   const [seasonIndex, setSeasonIndex] = useState(0);
   const chosen = seasons[seasonIndex]!;
 
-  // How the league is won doesn't depend on the format, so the choice survives looking at another one.
+  // How the league is won doesn't depend on the format, so those choices survive looking at another one.
   const change = (next: Rules) =>
     setRules((all) => {
-      const { standings } = next.settings;
-      const keep = (f: LeagueFormat) => (f === format ? next : { ...all[f], settings: { ...all[f].settings, standings } });
+      const { standings, playoffs } = next.settings;
+      const keep = (f: LeagueFormat) => (f === format ? next : { ...all[f], settings: { ...all[f].settings, standings, playoffs } });
       return { season_draft: keep("season_draft"), weekly_starts: keep("weekly_starts"), weekly_draft: keep("weekly_draft") };
     });
 

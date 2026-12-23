@@ -1,13 +1,9 @@
-import { ordinal, points, record } from "@/lib/format";
+import { points } from "@/lib/format";
 import { outcome } from "@/lib/game/matchups";
-import type { StandingRow } from "@/lib/services/scores";
+import { TeamBadge, type BadgeTeam } from "./team-badge";
 
 export const AVERAGE = "League average";
 export const AVERAGE_NOTE = "The other teams' average score";
-
-/** "4-3, 2nd", or just the place before anyone has a result. */
-export const standingNote = (s: Pick<StandingRow, "record" | "rank">) =>
-  s.record && s.record.won + s.record.lost + s.record.tied > 0 ? `${record(s.record)}, ${ordinal(s.rank)}` : "No results yet";
 
 /** "You lead by 12" and so on, from your side when it's yours. */
 export function verdict(side: { points: number; against: number }, status: "scheduled" | "live" | "final", you: boolean, name: string, opponent: string): string {
@@ -20,14 +16,21 @@ export function verdict(side: { points: number; against: number }, status: "sche
   return `${ahead} ${status === "final" ? "won" : "leads"} by ${by}`;
 }
 
-type Side = { name: string; note: string; points: number | null };
+/** `team` is null for the league average. */
+type Side = { team: (BadgeTeam & { catchphrase: string | null }) | null; note: string; points: number | null };
 
 /** Your matchup for the race on screen, under the race banner. */
 export function MatchupStrip({ you, opponent, result }: { you: Side; opponent: Side; result: string }) {
   const side = (s: Side, right: boolean) => (
     <div className={`min-w-0 ${right ? "text-right" : ""}`}>
-      <p className="font-bold wrap-anywhere">{s.name}</p>
-      <p className="text-sm text-muted">{s.note}</p>
+      <div className={`flex flex-col gap-2 sm:items-center ${right ? "items-end sm:flex-row-reverse" : "sm:flex-row"}`}>
+        {s.team && <TeamBadge team={s.team} />}
+        <div className="min-w-0">
+          <p className="font-bold wrap-anywhere">{s.team?.name ?? AVERAGE}</p>
+          <p className="text-sm text-muted">{s.note}</p>
+        </div>
+      </div>
+      {s.team?.catchphrase && <p className="mt-1.5 text-sm text-balance wrap-anywhere italic">&ldquo;{s.team.catchphrase}&rdquo;</p>}
       {s.points != null && <p className="display mt-1 text-4xl">{points(s.points)}</p>}
     </div>
   );

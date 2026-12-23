@@ -26,7 +26,7 @@ export default async function DraftPage({ params }: { params: Promise<{ id: stri
       inviteCode={league.inviteCode}
       initial={state}
       race={race && { name: race.name, week: race.week! }}
-      teams={teams.map((t) => ({ id: t.id, name: t.name, manager: t.managerName }))}
+      teams={teams.map((t) => ({ id: t.id, name: t.name, manager: t.managerName, logo: t.logo }))}
       myTeamId={team.id}
       isCommissioner={isCommissioner}
       statsSeason={pool.statsSeason}

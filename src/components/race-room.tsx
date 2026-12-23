@@ -8,13 +8,14 @@ import type { RaceView } from "@/lib/services/live";
 import { ordinal, points } from "@/lib/format";
 import { GARAGE_MESSAGES } from "@/lib/game/race-window";
 import { sideOf } from "@/lib/game/matchups";
-import { DriverName, DriverPhoto, NumberPlate } from "./driver";
-import { AVERAGE, AVERAGE_NOTE, MatchupStrip, standingNote, verdict } from "./matchup";
+import { CarNumber, DriverRow } from "./driver";
+import { AVERAGE, AVERAGE_NOTE, MatchupStrip, verdict } from "./matchup";
 import { RaceBanner } from "./race-banner";
+import { TeamBadge, type BadgeTeam } from "./team-badge";
 import { useAction } from "./use-action";
 
 type Field = RaceView["field"][number];
-type TeamNames = Record<string, { name: string; manager: string }>;
+type Teams = Record<string, BadgeTeam & { manager: string; catchphrase: string | null }>;
 
 const fetcher = async (url: string): Promise<RaceView> => {
   const res = await fetch(url);
@@ -44,12 +45,13 @@ function Banner({ view, garage, error, children }: { view: RaceView; garage: boo
 
 const place = (d: Field) => (d.finish ? ordinal(d.finish) : "–");
 
+/** Where a driver's points come from. */
 function Lines({ driver }: { driver: Field }) {
   if (!driver.score.lines.length) return <p className="text-sm text-muted">No points yet</p>;
   return (
-    <dl className="space-y-0.5 text-sm">
+    <dl className="flex flex-wrap gap-x-4 gap-y-0.5 text-sm">
       {driver.score.lines.map((l) => (
-        <div key={l.key} className="flex justify-between gap-3">
+        <div key={l.key} className="flex gap-1.5">
           <dt className="text-muted">{l.label}</dt>
           <dd className="font-semibold tabular-nums">{points(l.points)}</dd>
         </div>
@@ -58,23 +60,23 @@ function Lines({ driver }: { driver: Field }) {
   );
 }
 
-function YourMatchup({ view, teams, myTeamId }: { view: RaceView; teams: TeamNames; myTeamId: string }) {
+function YourMatchup({ view, teams, myTeamId }: { view: RaceView; teams: Teams; myTeamId: string }) {
   const side = view.matchups.map((m) => sideOf(m, myTeamId)).find(Boolean);
   if (!side) return null;
-  const note = (id: string) => standingNote({ record: view.teams.find((t) => t.teamId === id)?.record ?? null, rank: view.teams.find((t) => t.teamId === id)?.seasonRank ?? 0 });
-  const opponent = side.opponent ? (teams[side.opponent]?.name ?? "") : AVERAGE;
+  const note = (id: string) => view.teams.find((t) => t.teamId === id)?.note ?? "";
+  const opponent = side.opponent ? teams[side.opponent] : undefined;
   return (
     <MatchupStrip
-      you={{ name: teams[myTeamId]?.name ?? "You", note: note(myTeamId), points: side.points }}
-      opponent={{ name: opponent, note: side.opponent ? note(side.opponent) : AVERAGE_NOTE, points: side.against }}
-      result={verdict(side, view.race.status, true, "", opponent)}
+      you={{ team: teams[myTeamId] ?? null, note: note(myTeamId), points: side.points }}
+      opponent={{ team: opponent ?? null, note: opponent ? note(opponent.id) : AVERAGE_NOTE, points: side.against }}
+      result={verdict(side, view.race.status, true, "", opponent?.name ?? AVERAGE)}
     />
   );
 }
 
 /** Your lineup once the race has locked it, with garage swaps while they're allowed. */
 export function RaceGarage({ leagueId, initial, teams, myTeamId, usesGarage, picker }: {
-  leagueId: string; initial: RaceView; teams: TeamNames; myTeamId: string; usesGarage: boolean; picker: ReactNode;
+  leagueId: string; initial: RaceView; teams: Teams; myTeamId: string; usesGarage: boolean; picker: ReactNode;
 }) {
   const { data, error, mutate } = useRaceView(leagueId, initial);
   const view = data ?? initial;
@@ -92,34 +94,23 @@ export function RaceGarage({ leagueId, initial, teams, myTeamId, usesGarage, pic
     swap.run(() => swapGarageAction(leagueId, view.race.id, out, inId), refresh, refresh);
   };
 
-  const card = (id: number, garage: boolean) => {
+  const row = (id: number, garage: boolean) => {
     const d = byId.get(id);
     if (!d) return null;
-    const choosing = incoming != null && !garage;
+    const button =
+      incoming != null && !garage ? <button type="button" className="btn btn-primary btn-sm" disabled={swap.pending} onClick={() => doSwap(id)}>Take out {d.last}</button>
+      : incoming === id ? <button type="button" className="btn btn-quiet btn-sm" onClick={() => setIncoming(null)}>Cancel</button>
+      : garage && open ? <button type="button" className="btn btn-primary btn-sm" onClick={() => { setIncoming(id); swap.setError(null); }}><ArrowRightLeft className="size-4" aria-hidden />Swap in</button>
+      : garage && view.garage.state === "closed" ? <p className="flex items-center gap-1.5 text-sm text-muted"><Lock className="size-4" aria-hidden />Garage closed</p>
+      : null;
     return (
-      <article key={id} className={`panel relative flex flex-col overflow-hidden ${incoming === id ? "ring-2 ring-action" : ""}`}>
-        <DriverPhoto photo={d.photo} car={d.car} team={d.team} className={`aspect-square w-full ${garage ? "saturate-40" : ""}`} />
-        {garage && <span className="absolute left-0 top-2 flex items-center gap-1 bg-pit px-2 py-1 text-sm font-semibold text-white"><Warehouse className="size-4" aria-hidden />Garage</span>}
-        <div className="flex flex-1 flex-col gap-3 p-3">
-          <div className="flex items-start justify-between gap-2">
-            <DriverName first={d.first} last={d.last} />
-            <NumberPlate car={d.car} team={d.team} size="sm" />
-          </div>
-          <div className="flex items-end justify-between">
-            <p><span className="display text-3xl">{place(d)}</span><span className="block text-sm text-muted">{live ? "Running" : "Finish"}</span></p>
-            <p className="text-right"><span className={`display text-3xl ${garage ? "text-muted" : ""}`}>{points(d.score.total)}</span><span className="block text-sm text-muted">{garage ? "Not counted" : "Points"}</span></p>
-          </div>
-          <Lines driver={d} />
-          {choosing && (
-            <button type="button" className="btn btn-primary btn-sm mt-auto w-full" disabled={swap.pending} onClick={() => doSwap(id)}>Take out {d.last}</button>
-          )}
-          {garage && open && incoming !== id && (
-            <button type="button" className="btn btn-primary btn-sm mt-auto w-full" onClick={() => { setIncoming(id); swap.setError(null); }}><ArrowRightLeft className="size-4" aria-hidden />Swap in</button>
-          )}
-          {incoming === id && <button type="button" className="btn btn-quiet btn-sm mt-auto w-full" onClick={() => setIncoming(null)}>Cancel</button>}
-          {garage && view.garage.state === "closed" && <p className="mt-auto flex items-center gap-1.5 text-sm text-muted"><Lock className="size-4" aria-hidden />Garage closed</p>}
-        </div>
-      </article>
+      <li key={id} className={`px-3 py-3 sm:px-4 ${incoming === id ? "bg-you" : ""}`}>
+        <DriverRow driver={d} dim={garage} detail={live ? "Running" : "Finished"}>
+          <p className="w-12 text-right"><span className="display text-3xl">{place(d)}</span></p>
+          <p className="w-20 text-right"><span className={`display text-3xl ${garage ? "text-muted" : ""}`}>{points(d.score.total)}</span><span className="block text-sm text-muted">{garage ? "Not counted" : "Points"}</span></p>
+        </DriverRow>
+        <div className="mt-2 flex flex-wrap items-center justify-between gap-x-4 gap-y-2"><Lines driver={d} />{button && <div className="ml-auto">{button}</div>}</div>
+      </li>
     );
   };
 
@@ -144,10 +135,13 @@ export function RaceGarage({ leagueId, initial, teams, myTeamId, usesGarage, pic
               {swap.error && <p role="alert" className="mb-4 rounded-md border border-stop px-3 py-2 font-semibold text-stop">{swap.error}</p>}
               {usesGarage && view.garage.state === "unconfirmed" && <p className="mb-4 rounded-md border border-caution px-3 py-2 text-caution">{GARAGE_MESSAGES.unconfirmed}</p>}
             </div>
-            <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-[repeat(auto-fit,minmax(10rem,1fr))]">
-              {mine.starters.map((id) => card(id, false))}
-              {mine.garage.map((id) => card(id, true))}
-            </div>
+            <ol className="panel divide-y divide-line overflow-hidden">{mine.starters.map((id) => row(id, false))}</ol>
+            {mine.garage.length > 0 && (
+              <>
+                <h3 className="mt-6 mb-3 flex items-center gap-2 text-2xl"><Warehouse className="size-6" aria-hidden /><span className="display uppercase">Garage</span></h3>
+                <ol className="panel divide-y divide-line overflow-hidden">{mine.garage.map((id) => row(id, true))}</ol>
+              </>
+            )}
             {mine.auto && <p className="mt-3 text-muted">You didn&apos;t set a lineup for this race, so we filled one in.</p>}
           </>
         )}
@@ -158,100 +152,115 @@ export function RaceGarage({ leagueId, initial, teams, myTeamId, usesGarage, pic
 
 /** Every team's score for one race beside the running order. */
 export function Scoreboard({ leagueId, initial, teams, myTeamId, usesGarage, picker }: {
-  leagueId: string; initial: RaceView; teams: TeamNames; myTeamId: string; usesGarage: boolean; picker: ReactNode;
+  leagueId: string; initial: RaceView; teams: Teams; myTeamId: string; usesGarage: boolean; picker: ReactNode;
 }) {
   const { data, error } = useRaceView(leagueId, initial);
   const view = data ?? initial;
   const byId = new Map(view.field.map((d) => [d.driverId, d]));
   const owner = new Map(view.teams.flatMap((t) => t.starters.map((d) => [d, t.teamId] as const)));
-  const [openTeam, setOpenTeam] = useState<string | null>(myTeamId);
+  const mine = view.matchups.find((m) => sideOf(m, myTeamId));
+  const others = view.matchups.filter((m) => m !== mine);
+  const [open, setOpen] = useState(new Set<string | null>(mine ? [mine.a, mine.b] : [myTeamId]));
+  const toggle = (id: string) => setOpen((all) => { const next = new Set(all); if (!next.delete(id)) next.add(id); return next; });
   const exclusive = new Set(view.teams.flatMap((t) => t.starters)).size === view.teams.flatMap((t) => t.starters).length;
   const row = (id: number, garage: boolean) => {
     const d = byId.get(id);
-    if (!d) return null;
-    return (
-      <li key={id} className={`flex items-center gap-3 px-4 py-2 ${garage ? "text-muted" : ""}`}>
-        <NumberPlate car={d.car} team={d.team} size="sm" />
-        <span className="min-w-0 flex-1 truncate">{d.name}{garage && <span className="text-sm"> (garage)</span>}</span>
-        <span className="w-12 text-right tabular-nums">{place(d)}</span>
-        <span className="w-16 text-right font-bold tabular-nums">{points(d.score.total)}</span>
+    return d && (
+      <li key={id} className="px-4 py-2">
+        <DriverRow driver={d} size="sm" dim={garage} detail={garage ? "Garage, not counted" : d.team}>
+          <span className="w-10 text-right tabular-nums">{place(d)}</span>
+          <span className={`display w-14 text-right text-2xl ${garage ? "text-muted" : ""}`}>{points(d.score.total)}</span>
+        </DriverRow>
       </li>
     );
   };
 
   /** A team's score, opening to show who they ran. */
-  const teamRow = (t: RaceView["teams"][number], lead: ReactNode, note: string) => {
-    const open = openTeam === t.teamId;
+  const teamRow = (t: RaceView["teams"][number], lead: ReactNode = null) => {
+    const team = teams[t.teamId]!;
+    const shown = open.has(t.teamId);
     return (
       <>
-        <button type="button" aria-expanded={open} onClick={() => setOpenTeam(open ? null : t.teamId)} className={`flex w-full items-center gap-3 px-4 py-3 text-left ${t.teamId === myTeamId ? "bg-you" : "hover:bg-inset"}`}>
+        <button type="button" aria-expanded={shown} onClick={() => toggle(t.teamId)} className={`flex w-full items-center gap-3 px-4 py-3 text-left ${t.teamId === myTeamId ? "bg-you" : "hover:bg-inset"}`}>
           {lead}
+          <TeamBadge team={team} />
           <span className="min-w-0 flex-1">
-            <span className="block truncate font-bold">{teams[t.teamId]?.name}</span>
-            <span className="block truncate text-sm text-muted">{teams[t.teamId]?.manager}, {note}</span>
+            <span className="block truncate font-bold">{team.name}</span>
+            <span className="block truncate text-sm text-muted">{team.manager}, {t.note}</span>
           </span>
           <span className="display text-3xl">{points(t.points)}</span>
-          <ChevronDown className={`size-5 text-muted ${open ? "rotate-180" : ""}`} aria-hidden />
+          <ChevronDown className={`size-5 shrink-0 text-muted ${shown ? "rotate-180" : ""}`} aria-hidden />
         </button>
-        {open && (
-          <div className="border-t border-line py-1">
-            {t.starters.length + t.garage.length === 0 ? <p className="px-4 py-3 text-muted">No lineup for this race.</p> : <ul>{t.starters.map((d) => row(d, false))}{t.garage.map((d) => row(d, true))}</ul>}
+        {shown && (
+          <div className="border-t border-line">
+            {t.starters.length + t.garage.length === 0 ? <p className="px-4 py-3 text-muted">No lineup for this race.</p> : <ul className="divide-y divide-line">{t.starters.map((d) => row(d, false))}{t.garage.map((d) => row(d, true))}</ul>}
             {t.swaps.map((s) => (
-              <p key={`${s.lap}-${s.in}`} className="px-4 py-1.5 text-sm text-muted"><ArrowRightLeft className="mr-1.5 inline size-3.5" aria-hidden />Lap {s.lap}: {byId.get(s.in)?.name} in for {byId.get(s.out)?.name}</p>
+              <p key={`${s.lap}-${s.in}`} className="border-t border-line px-4 py-2 text-sm text-muted"><ArrowRightLeft className="mr-1.5 inline size-3.5" aria-hidden />Lap {s.lap}: {byId.get(s.in)?.name} in for {byId.get(s.out)?.name}</p>
             ))}
           </div>
         )}
       </>
     );
   };
+  /** Both sides of a matchup. Yours gets the full width, so the two lineups can sit side by side. */
+  const matchup = (m: RaceView["matchups"][number], wide: boolean) => {
+    const ids = m.b === myTeamId ? [m.b, m.a] : [m.a, m.b];
+    const name = (id: string | null | undefined) => (id ? (teams[id]?.name ?? "") : AVERAGE);
+    return (
+      <div className={`panel overflow-hidden ${wide ? "border-action" : ""}`}>
+        <p className={`border-b border-line px-4 py-2 font-semibold ${wide ? "" : "text-sm"}`}>{verdict(sideOf(m, ids[0]!)!, view.race.status, wide, name(ids[0]), name(ids[1]))}</p>
+        <div className={`grid divide-y divide-line ${wide ? "md:grid-cols-2 md:divide-x md:divide-y-0" : ""}`}>
+          {ids.map((id) => {
+            const t = view.teams.find((x) => x.teamId === id);
+            return (
+              <div key={id ?? "average"} className="min-w-0">
+                {t ? teamRow(t) : (
+                  <div className="flex items-center gap-3 px-4 py-3">
+                    <span className="min-w-0 flex-1"><span className="block font-bold">{AVERAGE}</span><span className="block text-sm text-muted">{AVERAGE_NOTE}</span></span>
+                    <span className="display text-3xl">{points(m.bPoints)}</span>
+                    <span className="size-5" aria-hidden />
+                  </div>
+                )}
+              </div>
+            );
+          })}
+        </div>
+      </div>
+    );
+  };
   const paired = new Set(view.matchups.flatMap((m) => [m.a, m.b]));
-  const mineFirst = [...view.matchups].sort((x, y) => Number(!!sideOf(y, myTeamId)) - Number(!!sideOf(x, myTeamId)));
   // Leagues playing for total points have no matchups, so everyone is listed by score.
-  const unpaired = view.teams.map((t, i) => ({ t, place: i + 1 })).filter(({ t }) => !paired.has(t.teamId));
+  const unpaired = view.teams.filter((t) => !paired.has(t.teamId));
+  const list = (rows: RaceView["teams"], ranked: boolean) => (
+    <ol className="space-y-2">
+      {rows.map((t, i) => (
+        <li key={t.teamId} className={`panel overflow-hidden ${t.teamId === myTeamId ? "border-action" : ""}`}>
+          {teamRow(t, ranked ? <span className="display w-6 text-3xl text-muted">{i + 1}</span> : null)}
+        </li>
+      ))}
+    </ol>
+  );
+  const counting = unpaired.filter((t) => t.counts);
+  const out = unpaired.filter((t) => !t.counts);
 
   return (
     <>
       <Banner view={view} garage={usesGarage} error={error}>{picker}</Banner>
+      {mine && (
+        <section className="mx-auto max-w-6xl px-4 pt-6" aria-labelledby="mine">
+          <h2 id="mine" className="display mb-3 text-3xl uppercase">Your matchup</h2>
+          {matchup(mine, true)}
+        </section>
+      )}
       <div className="mx-auto grid max-w-6xl grid-cols-1 gap-6 px-4 py-6 lg:grid-cols-[minmax(0,1.1fr)_minmax(0,1fr)]">
         <section aria-labelledby="teams">
-          <h2 id="teams" className="display mb-3 text-3xl uppercase">{mineFirst.length ? "Matchups" : view.race.status === "live" ? "Live scores" : "Team scores"}</h2>
-          {mineFirst.length > 0 && (
-            <ul className="space-y-3">
-              {mineFirst.map((m) => {
-                const mine = !!sideOf(m, myTeamId);
-                const ids = m.b === myTeamId ? [m.b, m.a] : [m.a, m.b];
-                const side = sideOf(m, ids[0]!)!;
-                const name = (id: string | null | undefined) => (id ? (teams[id]?.name ?? "") : AVERAGE);
-                return (
-                  <li key={m.a} className={`panel divide-y divide-line overflow-hidden ${mine ? "border-action" : ""}`}>
-                    <p className="px-4 py-2 text-sm font-semibold">{verdict(side, view.race.status, mine, name(ids[0]), name(ids[1]))}</p>
-                    {ids.map((id) => {
-                      const t = view.teams.find((x) => x.teamId === id);
-                      return (
-                        <div key={id ?? "average"}>
-                          {t ? teamRow(t, null, standingNote({ record: t.record, rank: t.seasonRank })) : (
-                            <div className="flex items-center gap-3 px-4 py-3">
-                              <span className="min-w-0 flex-1"><span className="block font-bold">{AVERAGE}</span><span className="block text-sm text-muted">{AVERAGE_NOTE}</span></span>
-                              <span className="display text-3xl">{points(m.bPoints)}</span>
-                              <span className="size-5" aria-hidden />
-                            </div>
-                          )}
-                        </div>
-                      );
-                    })}
-                  </li>
-                );
-              })}
-            </ul>
-          )}
-          {mineFirst.length > 0 && unpaired.length > 0 && <h3 className="mt-6 mb-2 font-bold">Not matched up for this race</h3>}
-          <ol className="space-y-2">
-            {unpaired.map(({ t, place: at }) => (
-              <li key={t.teamId} className={`panel overflow-hidden ${t.teamId === myTeamId ? "border-action" : ""}`}>
-                {teamRow(t, mineFirst.length ? null : <span className="display w-7 text-3xl text-muted">{at}</span>, t.record ? standingNote({ record: t.record, rank: t.seasonRank }) : `${ordinal(t.seasonRank)} overall`)}
-              </li>
-            ))}
-          </ol>
+          <h2 id="teams" className="display mb-3 text-3xl uppercase">{others.length ? (mine ? "Other matchups" : "Matchups") : view.race.status === "live" ? "Live scores" : "Team scores"}</h2>
+          {others.length > 0 && <ul className="space-y-3">{others.map((m) => <li key={m.a}>{matchup(m, false)}</li>)}</ul>}
+          {view.matchups.length > 0 && unpaired.length > 0 && <h3 className="mt-6 mb-2 font-bold">Not matched up for this race</h3>}
+          {list(counting, !view.matchups.length)}
+          {out.length > 0 && <h3 className="mt-6 mb-2 font-bold">Out of the playoffs</h3>}
+          {list(out, false)}
+          {!others.length && !unpaired.length && <p className="text-muted">Yours is the only matchup in this league.</p>}
         </section>
         <section aria-labelledby="order">
           <h2 id="order" className="display mb-3 text-3xl uppercase">{view.race.status === "final" ? "Race results" : "Running order"}</h2>
@@ -265,7 +274,7 @@ export function Scoreboard({ leagueId, initial, teams, myTeamId, usesGarage, pic
                   return (
                     <tr key={d.driverId} className={isMine ? "bg-you" : ""}>
                       <td className="td display text-xl">{d.finish ?? "–"}</td>
-                      <td className="td"><span className="flex items-center gap-2.5"><NumberPlate car={d.car} team={d.team} size="sm" /><span className="min-w-0"><span className="block truncate font-semibold">{d.name}</span>{team && <span className="block truncate text-xs text-muted">{teams[team]?.name}</span>}</span></span></td>
+                      <td className="td"><span className="flex items-center gap-2.5"><CarNumber car={d.car} team={d.team} size="sm" /><span className="min-w-0"><span className="block truncate font-semibold">{d.name}</span>{team && <span className="block truncate text-xs text-muted">{teams[team]?.name}</span>}</span></span></td>
                       <td className="td text-right">{d.lapsLed || "–"}</td>
                       <td className="td text-right font-bold">{points(d.score.total)}</td>
                     </tr>

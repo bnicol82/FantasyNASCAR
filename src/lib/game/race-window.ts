@@ -13,13 +13,15 @@ export type RaceClock = {
   stageLaps: number[];
   /** Last time the live feed was read successfully for this race. */
   liveCheckedAt: Date | null;
+  /** The race was postponed after lineups had locked and been shown. */
+  lineupsSeen?: boolean;
 };
 
 /** A garage swap needs a live reading at least this recent. Short tracks turn a lap in 15 seconds, so keep it tight. */
 export const LIVE_FRESH_MS = 30_000;
 
 export const lineupLocked = (race: RaceClock, now: Date) =>
-  race.status !== "scheduled" || now.getTime() >= race.scheduledAt.getTime();
+  race.status !== "scheduled" || race.lineupsSeen === true || now.getTime() >= race.scheduledAt.getTime();
 
 /** Lap on which stage 2 ends. Stage 3 begins the moment the leader completes it. */
 export function stageThreeStartsAfterLap(stageLaps: number[]): number | null {

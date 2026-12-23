@@ -11,6 +11,9 @@ import { createSim } from "../scripts/sim/feed";
  */
 const url = process.env.TEST_DATABASE_URL;
 
+type Race = import("@/lib/services/races").Race;
+type Team = import("@/lib/services/leagues").Team;
+
 describe.skipIf(!url)("leagues, end to end", () => {
   const season = new Date().getUTCFullYear();
   const sim = createSim({ season, completed: 3, startsIn: 3 * 86_400, lapMs: 1000 });
@@ -19,13 +22,13 @@ describe.skipIf(!url)("leagues, end to end", () => {
   let nextRace: { id: number; week: number | null };
 
   async function load() {
-    const [dbm, sync, leagues, drafts, lineups, scores, races, settings, scoring, starts, driver, news, odds, live, matchups] = await Promise.all([
+    const [dbm, sync, leagues, drafts, lineups, scores, races, settings, scoring, starts, driver, news, odds, live, matchups, fullTime, teams, window] = await Promise.all([
       import("@/lib/db"), import("@/lib/nascar/sync"), import("@/lib/services/leagues"), import("@/lib/services/drafts"),
       import("@/lib/services/lineups"), import("@/lib/services/scores"), import("@/lib/services/races"), import("@/lib/game/settings"), import("@/lib/game/scoring"),
       import("@/lib/services/starts"), import("@/lib/services/drivers"), import("@/lib/services/news"), import("@/lib/services/odds"),
-      import("@/lib/services/live"), import("@/lib/services/matchups"),
+      import("@/lib/services/live"), import("@/lib/services/matchups"), import("@/lib/services/full-time"), import("@/lib/services/teams"), import("@/lib/game/race-window"),
     ]);
-    return { ...dbm, ...sync, ...leagues, ...drafts, ...lineups, ...scores, ...races, ...settings, ...scoring, ...starts, ...driver, ...news, ...odds, ...live, ...matchups };
+    return { ...dbm, ...sync, ...leagues, ...drafts, ...lineups, ...scores, ...races, ...settings, ...scoring, ...starts, ...driver, ...news, ...odds, ...live, ...matchups, ...fullTime, ...teams, ...window };
   }
 
   beforeAll(async () => {
@@ -35,6 +38,7 @@ describe.skipIf(!url)("leagues, end to end", () => {
     await migrate(drizzle(client), { migrationsFolder: "drizzle" });
     await client.end();
     process.env.DATABASE_URL = url;
+    process.env.BETTER_AUTH_SECRET = "integration tests";
     process.env.NASCAR_FEED_BASE = `http://localhost:${await sim.listen(0)}`;
     m = await load();
     await m.db.insert(m.user).values(users.map((id) => ({ id, name: id, email: `${id}@example.com` })));
@@ -204,7 +208,7 @@ describe.skipIf(!url)("leagues, end to end", () => {
     const ann = starts.team("ann");
     await m.saveLineup(starts.l, ann, nextRace.id, { starters: [a, b], garage: [c] });
 
-    const board = async () => (await m.getLeagueStarts(starts.l, starts.teams.map((t) => t.id))).teams.get(ann)!;
+    const board = async () => (await m.getLeagueStarts(starts.l, starts.teams.map((t) => t.id), starts.team("ben"))).teams.get(ann)!;
     expect(await board()).toEqual([]);
 
     // Ben can see who he's up against, but not what anyone is running, until lineups lock.
@@ -215,6 +219,9 @@ describe.skipIf(!url)("leagues, end to end", () => {
     expect(secret.teams.every((t) => !t.starters.length && !t.garage.length && t.points === 0)).toBe(true);
     expect(secret).toMatchObject({ matchups: [], myLineup: { starters: [c, d] } });
     expect((await m.getLeagueScores(starts.l.id)).byRace.has(nextRace.id)).toBe(false);
+    // Not even someone reading the database can tell.
+    const stored = async () => (await m.db.execute(sql`select starters::text as s, garage::text as g from lineups where team_id = ${ben} and race_id = ${nextRace.id}`)).rows[0] as { s: string; g: string };
+    expect(await stored()).toEqual({ s: expect.stringMatching(/^"sealed:/), g: expect.stringMatching(/^"sealed:/) });
     const upcoming = (await m.getPairings(starts.l.id)).get(nextRace.id)!;
     expect(upcoming).toEqual([[starts.team("cat"), null], [ann, ben]]);
 
@@ -236,7 +243,7 @@ describe.skipIf(!url)("leagues, end to end", () => {
     // Matchups move with the race, but nobody has a win until it's over.
     const during = await watch(ann);
     expect(during.matchups[1]).toMatchObject({ a: ann, b: ben, aPoints: during.myPoints, bPoints: during.teams.find((t) => t.teamId === ben)!.points });
-    expect(during.teams.every((t) => t.record!.won + t.record!.lost + t.record!.tied === 0)).toBe(true);
+    expect(during.teams.every((t) => t.note === "No results yet")).toBe(true);
     expect((await m.getRaceStats([nextRace.id])).get(nextRace.id)!.get(a)!.stages).toHaveProperty("1");
 
     // Last lap of stage 2 is fine; the moment the leader finishes it, it's over.
@@ -259,6 +266,9 @@ describe.skipIf(!url)("leagues, end to end", () => {
 
     const stats = (await m.getRaceStats([nextRace.id])).get(nextRace.id)!;
     await m.settleLeague(starts.l);
+    // Once it's public it's stored in the open, so results never depend on the secret.
+    expect(await stored()).toEqual({ s: JSON.stringify([c, d]).replace(",", ", "), g: "[]" });
+    expect((await m.db.execute(sql`select starters::text as s from lineups where team_id = ${ann} and race_id = ${nextRace.id}`)).rows[0]).toEqual({ s: `[${b}, ${c}]` });
     const { standings, byRace } = await m.getLeagueScores(starts.l.id);
     const expected = m.roundPoints([b, c].reduce((sum, id) => sum + m.scoreDriver(stats.get(id)!, m.SCORING_PRESETS.nascar).total, 0));
     expect(expected).toBeGreaterThan(0);
@@ -320,5 +330,116 @@ describe.skipIf(!url)("leagues, end to end", () => {
     const fresh = await league("weekly_starts");
     expect(fresh.l.startWeek).toBe(5);
     expect(await m.rulesLocked(fresh.l)).toBeNull();
+  });
+
+  it("lets full-time drivers start every race, and only the commissioner replace them", async () => {
+    const { l, team, teams } = await league("weekly_starts", (s) => { s.startCap.max = 1; s.startCap.fullTime = 1; });
+    const [ann, ben] = [team("ann"), team("ben")];
+    const [first, second, third] = (await m.getPointsRaces(1, season)).filter((r) => r.week! >= 5) as [Race, Race, Race];
+    const [a, b, c] = (await m.draftPool(l, null)) as [number, number, number];
+    const set = (raceId: number, ...starters: number[]) => m.saveLineup(l, ben, raceId, { starters, garage: [] });
+    await set(first.id, a, b);
+    await expect(set(second.id, a)).rejects.toThrow(/no starts left/);
+    await m.addFullTime(l, ben, a);
+    await set(second.id, a);
+    await set(third.id, a);
+    await expect(set(second.id, a, b)).rejects.toThrow(/no starts left/);
+    await expect(m.addFullTime(l, ben, c)).rejects.toThrow(/gets 1 full-time driver/);
+
+    // Changing your mind is free until a race starts, but the extra starts go with it.
+    await m.dropFullTime(l, ben, a);
+    expect([(await lineupOf(ben, first.id))!.starters, (await lineupOf(ben, second.id))!.starters, (await lineupOf(ben, third.id))!.starters]).toEqual([[a, b], [], []]);
+    await m.addFullTime(l, ben, a);
+    await set(second.id, a);
+    // It's Ben's secret for now, even from the commissioner.
+    expect((await m.getFullTime(l, ann)).active.size).toBe(0);
+    expect((await m.getFullTime(l, ben)).active.get(ben)).toEqual([{ driverId: a, locked: false }]);
+    await expect(m.replaceFullTime(l, ben, a, c, "injured")).rejects.toThrow(/isn't one of the team's locked/);
+
+    await m.db.update(m.fullTimeDrivers).set({ addedAt: sql`${m.fullTimeDrivers.addedAt} - interval '1 hour'` });
+    await m.db.update(m.teams).set({ createdAt: sql`${m.teams.createdAt} - interval '1 hour'` }).where(eq(m.teams.leagueId, l.id));
+    await setStart(first.id, -5);
+    await expect(m.dropFullTime(l, ben, a)).rejects.toThrow(/Only the commissioner/);
+    expect((await m.getFullTime(l, ann)).active.get(ben)).toEqual([{ driverId: a, locked: true }]);
+    const starts = async () => (await m.getLeagueStarts(l, teams.map((t) => t.id), ann)).teams.get(ben)!.map((r) => [r.driverId, r.count, r.left, r.fullTime]);
+    expect((await starts()).sort()).toEqual([[a, 1, null, true], [b, 1, 0, false]].sort());
+
+    // Hurt: C steps in. A keeps the start made while full-time for free, so one normal start is left.
+    await m.replaceFullTime(l, ben, a, c, "injured");
+    expect((await lineupOf(ben, second.id))!.starters).toEqual([a]);
+    expect((await starts()).find(([id]) => id === a)).toEqual([a, 1, 1, false]);
+    await set(second.id, a, c);
+    await set(third.id, c);
+    await expect(set(third.id, a)).rejects.toThrow(/no starts left/);
+    expect((await m.getFullTime(l, ben)).replaced).toMatchObject([{ driverId: a, reason: "injured" }]);
+  });
+
+  it("keeps lineups locked when a race is moved after they were shown", async () => {
+    const { l, team } = await league("weekly_starts");
+    const race = (await m.getPointsRaces(1, season)).find((r) => r.week === 5)!;
+    expect(m.lineupLocked(race, new Date())).toBe(true);
+    // NASCAR's schedule still has it days away, as it would after a rainout.
+    await m.syncSchedule(season);
+    const moved = await raceRow(race.id);
+    expect(moved.scheduledAt.getTime()).toBeGreaterThan(Date.now());
+    expect(moved.lineupsSeen).toBe(true);
+    const joined = { ...l, startWeek: 5 };
+    await expect(m.saveLineup(joined, team("ann"), race.id, { starters: [], garage: [] })).rejects.toThrow(/locked/);
+    // Race 4 was run early by the test above. Races that hadn't locked aren't affected.
+    expect((await m.getPointsRaces(1, season)).filter((r) => r.lineupsSeen).map((r) => r.week)).toEqual([4, 5]);
+  });
+
+  it("plays out the playoffs by total points", async () => {
+    const { l, team, teams } = await league("season_draft", (s) => { s.standings = "head_to_head"; s.playoffs = { enabled: true, teams: 4, bonus: [50, 40, 30, 20], championship: "race" }; });
+    const done = (await m.getPointsRaces(1, season)).filter((r) => r.week! <= 3) as [Race, Race, Race];
+    // Pretend the first race was the whole regular season and the next two are the playoffs.
+    await m.db.update(m.races).set({ isPlayoff: sql`coalesce(${m.races.week}, 0) in (2, 3)` }).where(eq(m.races.seriesId, 1));
+    await m.db.update(m.leagues).set({ startWeek: 1 }).where(eq(m.leagues.id, l.id));
+    const old = { createdAt: new Date(done[0].scheduledAt.getTime() - 86_400_000) };
+    await m.db.update(m.teams).set(old).where(eq(m.teams.leagueId, l.id));
+    const order = (await m.getEntries(done[2].id)).map((e) => e.entry.driverId);
+    // In the last race Cat has the winner, Ann the runner-up and Ben the last car.
+    const last = { ann: order[1]!, ben: order.at(-1)!, cat: order[0]! };
+    for (const race of done) for (const u of users) await m.db.insert(m.lineups).values({ teamId: team(u), raceId: race.id, starters: [last[u as keyof typeof last]], garage: [] });
+
+    const s = await m.getLeagueScores(l.id);
+    expect(s.playoffs).toMatchObject({ champion: team("cat"), cuts: [] });
+    expect(s.standings[0]).toMatchObject({ teamId: team("cat"), rank: 1, playoff: { state: "champion" } });
+    // Nobody is matched up in the playoffs, and records stop at the regular season.
+    expect([...s.matchups].filter(([, list]) => list.length).map(([id]) => id)).toEqual(expect.arrayContaining([done[0].id]));
+    expect(s.matchups.get(done[1].id)).toEqual([]);
+    expect(s.regularStandings.every((r) => r.record!.won + r.record!.lost + r.record!.tied === 1)).toBe(true);
+    for (const t of s.playoffs!.teams) {
+      const scored = [done[1], done[2]].reduce((sum, r) => sum + s.byRace.get(r.id)!.get(t.teamId)!.points, 0);
+      expect(t.points).toBe(m.roundPoints([50, 40, 30][t.seed - 1]! + scored));
+      expect(t.seed).toBe(s.regularStandings.findIndex((r) => r.teamId === t.teamId) + 1);
+    }
+    const view = await m.getRaceView((await m.getLeague(l.id))!, done[2], team("ben"));
+    expect(view.matchups).toEqual([]);
+    expect(view.teams.every((t) => t.counts)).toBe(true);
+    expect(teams).toHaveLength(3);
+    await m.syncSchedule(season);
+  });
+
+  it("redraws team logos as small pictures that only the league can open", async () => {
+    const { teams } = await league("weekly_starts");
+    const [ann] = teams as [Team];
+    const { default: sharp } = await import("sharp");
+    const wide = await sharp({ create: { width: 900, height: 300, channels: 3, background: "#f00" } }).png().toBuffer();
+    await m.updateTeam(ann.id, { name: "New Name", catchphrase: "Boogity", logo: { kind: "picture", upload: wide } });
+    const logo = (await m.getLogo(ann.id, "ben"))!;
+    expect(await sharp(logo.image).metadata()).toMatchObject({ format: "webp", width: 256, height: 256 });
+    expect(await m.getLogo(ann.id, "dan")).toBeNull();
+    const row = async () => (await m.db.query.teams.findFirst({ where: eq(m.teams.id, ann.id) }))!;
+    expect(await row()).toMatchObject({ name: "New Name", catchphrase: "Boogity", logo: logo.version });
+    // Editing the name alone keeps the picture; picking an icon removes it.
+    await m.updateTeam(ann.id, { name: "Newer", catchphrase: null });
+    expect((await row()).logo).toBe(logo.version);
+    const svg = Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" width="9" height="9"><script>alert(1)</script></svg>');
+    await expect(m.updateTeam(ann.id, { name: "x", catchphrase: null, logo: { kind: "picture", upload: svg } })).rejects.toThrow(/couldn't read/);
+    await expect(m.updateTeam(ann.id, { name: "x", catchphrase: null, logo: { kind: "picture", upload: Buffer.from("nope") } })).rejects.toThrow(/couldn't read/);
+    await m.updateTeam(ann.id, { name: "Newer", catchphrase: null, logo: { kind: "icon", icon: "flame", color: 2 } });
+    expect((await row()).logo).toBe("icon:flame:2");
+    expect(await m.getLogo(ann.id, "ann")).toBeNull();
   });
 });

@@ -10,6 +10,12 @@ Private fantasy leagues for NASCAR's Cup, O'Reilly and Truck series, with live s
 
 **Winning the league**: any format can be played for total points, or head to head. Head to head pairs teams for each race; the higher score gets the win, and standings go by record, then total points.
 
+**Playoffs** (optional): the top teams go through when NASCAR's postseason starts, carrying bonus points for where they finished. From there it's total points, and the lowest team goes home every three races until three are left. The championship goes to whoever does best in the last race, or whoever has the most playoff points.
+
+**Full-time drivers** (optional, weekly starts): each team names a few drivers who can start every race. A pick locks when its first race starts, and after that only the commissioner can replace the driver, for an injury or a disqualification.
+
+**Teams** have a name, a logo (a picture, an icon or initials) and a catchphrase.
+
 **Garage**: park a backup driver, then swap them in for a starter during the race. Swaps close for good when stage 3 starts.
 
 **Scoring**: NASCAR's own points, a ready-made stats system, or your own numbers for laps completed, laps led, every finishing position, win/top 3/top 5/top 10 bonuses, stage points, stage wins, poles, positions gained, fastest lap and DNFs.
@@ -26,7 +32,7 @@ If you skip a step, the site shows what's missing.
 | Variable | Needed | What it does |
 | --- | --- | --- |
 | `DATABASE_URL` | Yes | Postgres connection string |
-| `BETTER_AUTH_SECRET` | Yes | Signs login sessions |
+| `BETTER_AUTH_SECRET` | Yes | Signs login sessions and seals upcoming lineups. If you change it, everyone signs in again and re-enters any lineup for a race that hasn't started |
 | `CRON_SECRET` | Recommended | Lets the daily refresh in `vercel.json` run |
 | `BETTER_AUTH_URL` | Custom domains | The site's full address |
 | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | No | Turns on "Continue with Google" |
@@ -69,7 +75,7 @@ Tests that play whole leagues need a throwaway database, which they **erase**: `
 - **Data** comes from the public JSON files behind nascar.com (`cf.nascar.com`). They're undocumented, so NASCAR could change them; everything that reads them is in `src/lib/nascar/`.
 - **News** on driver pages comes from the RSS feeds of Yahoo Sports, ESPN, Motorsport.com and Frontstretch. The app shows headlines and links to the story. To add a source, see `src/lib/news/sync.ts`.
 - **Vegas odds** are pasted in by the commissioner on the Lineup tab (weekly starts leagues), because no free, licensed feed covers NASCAR. `src/lib/game/odds.ts` reads the pasted list; an automatic source would only need to write to `race_odds`.
-- **Starts** by other teams are counted only once a race's lineups have locked, so nobody's upcoming lineup leaks. The scoreboard and live feed follow the same rule.
+- **Upcoming lineups are secret.** Pages and the API only ever return your own until a race's lineups lock, and the database stores them encrypted (`src/lib/lineup-seal.ts`) until then. If a race is postponed after its lineups were shown, they stay locked.
 - **Matchups** are a round robin worked out from who's in the league (`src/lib/game/matchups.ts`), and saved per race when lineups lock so late arrivals can't change past results. With an odd number of teams, the one left over faces the average score of the others.
 - **Refreshing**: there's no always-on worker. Page views refresh stale data in the background, open race pages poll every 12 seconds, and a daily job covers quiet days.
 - **Garage lock**: every swap asks NASCAR for the current lap first. If the feed can't confirm that stage 3 hasn't started, the swap is refused.

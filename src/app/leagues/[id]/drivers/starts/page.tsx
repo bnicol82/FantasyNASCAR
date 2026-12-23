@@ -1,8 +1,11 @@
 import type { Metadata } from "next";
+import { ArrowLeft } from "lucide-react";
 import Link from "next/link";
-import { NumberPlate } from "@/components/driver";
+import { CarNumber } from "@/components/driver";
 import { StartsMeter } from "@/components/starts";
+import { TeamBadge } from "@/components/team-badge";
 import { ordinal, plural, points } from "@/lib/format";
+import { fullTimeSlots } from "@/lib/game/settings";
 import { requireMember } from "@/lib/services/leagues";
 import { getDriverPool } from "@/lib/services/races";
 import { getLeagueScores } from "@/lib/services/scores";
@@ -11,7 +14,7 @@ import { getLeagueStarts, type LeagueStarts, type Period } from "@/lib/services/
 export const metadata: Metadata = { title: "Starts" };
 
 type Props = { params: Promise<{ id: string }>; searchParams: Promise<{ team?: string; period?: string }> };
-type Team = { id: string; name: string; managerName: string };
+type Team = { id: string; name: string; managerName: string; logo: string | null; catchphrase: string | null };
 type Info = { name: string; car: string; team: string | null };
 
 export default async function StartsPage({ params, searchParams }: Props) {
@@ -19,7 +22,7 @@ export default async function StartsPage({ params, searchParams }: Props) {
   const query = await searchParams;
   const wanted = (["regular", "postseason"] as const).find((p) => p === query.period);
   const [starts, pool, { standings }] = await Promise.all([
-    getLeagueStarts(league, teams.map((t) => t.id), wanted), getDriverPool(league.seriesId, league.season), getLeagueScores(league.id),
+    getLeagueStarts(league, teams.map((t) => t.id), me.id, wanted), getDriverPool(league.seriesId, league.season), getLeagueScores(league.id),
   ]);
   const drivers = new Map(pool.drivers.map((d) => [d.id, d]));
   const info = (id: number): Info => drivers.get(id) ?? { name: `Driver ${id}`, car: "", team: null };
@@ -28,7 +31,7 @@ export default async function StartsPage({ params, searchParams }: Props) {
   const order = [...ranked.filter((t) => t.id === me.id), ...ranked.filter((t) => t.id !== me.id)];
   const selected = order.find((t) => t.id === query.team) ?? null;
 
-  const base = `/leagues/${league.id}/starts`;
+  const base = `/leagues/${league.id}/drivers/starts`;
   const link = (team: string | null, period: Period | null = wanted ?? null) => {
     const q = new URLSearchParams({ ...(team && { team }), ...(period && { period }) }).toString();
     return q ? `${base}?${q}` : base;
@@ -38,6 +41,7 @@ export default async function StartsPage({ params, searchParams }: Props) {
 
   return (
     <div className="mx-auto max-w-6xl px-4 py-6">
+      <Link href={`/leagues/${league.id}/drivers`} className="mb-3 inline-flex items-center gap-1.5 font-semibold text-muted hover:text-action"><ArrowLeft className="size-4" aria-hidden />All drivers</Link>
       <div className="flex flex-wrap items-end justify-between gap-3">
         <h2 className="display text-3xl uppercase">Starts</h2>
         {starts.period && (
@@ -48,11 +52,11 @@ export default async function StartsPage({ params, searchParams }: Props) {
       </div>
       <p className="mt-1 max-w-2xl text-muted">
         {starts.cap ? `Each team can start a driver ${plural(starts.cap, "time")}${starts.period ? ", and the count starts over for the postseason" : ""}. ` : "How often each team has started each driver. "}
-        Upcoming lineups stay hidden until they lock.
+        {fullTimeSlots(league.settings) > 0 && "Full-time drivers can start every race. "}Upcoming lineups stay hidden until they lock.
       </p>
       <nav aria-label="Team" className="mt-4 flex gap-1 overflow-x-auto pb-1 sm:flex-wrap">
         <Link href={link(null)} aria-current={selected ? undefined : "page"} className={chip}>All teams</Link>
-        {order.map((t) => <Link key={t.id} href={link(t.id)} aria-current={t.id === selected?.id ? "page" : undefined} className={chip}>{t.id === me.id ? "Your team" : t.name}</Link>)}
+        {order.map((t) => <Link key={t.id} href={link(t.id)} aria-current={t.id === selected?.id ? "page" : undefined} className={chip}><TeamBadge team={t} size="sm" />{t.id === me.id ? "Your team" : t.name}</Link>)}
       </nav>
       <div className="mt-4">
         {empty ? <p className="panel p-4 text-muted">{starts.period && starts.period !== starts.current ? `No ${starts.period === "postseason" ? "postseason" : "regular season"} starts.` : "No starts yet. They show up here once a race's lineups lock."}</p>
@@ -65,7 +69,7 @@ export default async function StartsPage({ params, searchParams }: Props) {
 
 const DriverLink = ({ leagueId, id, info, className = "" }: { leagueId: string; id: number; info: Info; className?: string }) => (
   <span className="flex min-w-0 items-center gap-3">
-    <NumberPlate car={info.car} team={info.team} size="sm" />
+    <CarNumber car={info.car} team={info.team} size="sm" />
     <Link href={`/leagues/${leagueId}/drivers/${id}`} className={`font-bold underline-offset-4 hover:text-action hover:underline ${className}`}>{info.name}</Link>
   </span>
 );
@@ -85,7 +89,7 @@ function AllTeams({ leagueId, teams, myTeamId, starts, info, rank, link }: {
           <thead className="border-b border-line">
             <tr>
               <th className="th sticky left-0 z-10 bg-panel">Driver</th>
-              {teams.map((t) => <th key={t.id} className={`th min-w-20 text-center align-bottom whitespace-normal ${t.id === myTeamId ? "bg-you" : ""}`}><Link href={link(t.id)} className="underline-offset-4 hover:text-action hover:underline">{t.id === myTeamId ? "Your team" : t.name}</Link></th>)}
+              {teams.map((t) => <th key={t.id} className={`th min-w-20 text-center align-bottom whitespace-normal ${t.id === myTeamId ? "bg-you" : ""}`}><Link href={link(t.id)} className="flex flex-col items-center gap-1 underline-offset-4 hover:text-action hover:underline"><TeamBadge team={t} size="sm" />{t.id === myTeamId ? "Your team" : t.name}</Link></th>)}
             </tr>
           </thead>
           <tbody className="divide-y divide-line">
@@ -97,7 +101,7 @@ function AllTeams({ leagueId, teams, myTeamId, starts, info, rank, link }: {
                   const out = row?.left === 0;
                   return (
                     <td key={t.id} className={`td text-center ${t.id === myTeamId ? "bg-you" : ""}`}>
-                      {row ? <><span className={`display block text-2xl ${out ? "text-stop" : ""}`}>{row.count}</span>{row.left != null && <span className={`block text-xs whitespace-nowrap ${out ? "font-bold text-stop" : "text-muted"}`}>{out ? "None left" : `${row.left} left`}</span>}</> : <span className="text-muted" aria-label="No starts">–</span>}
+                      {row ? <><span className={`display block text-2xl ${out ? "text-stop" : ""}`}>{row.count}</span>{row.fullTime ? <span className="block text-xs font-semibold whitespace-nowrap text-go">Full-time</span> : row.left != null && <span className={`block text-xs whitespace-nowrap ${out ? "font-bold text-stop" : "text-muted"}`}>{out ? "None left" : `${row.left} left`}</span>}</> : <span className="text-muted" aria-label="No starts">–</span>}
                     </td>
                   );
                 })}
@@ -116,13 +120,19 @@ function OneTeam({ leagueId, team, starts, info }: { leagueId: string; team: Tea
   const rows = starts.teams.get(team.id) ?? [];
   return (
     <section aria-labelledby="team">
-      <h3 id="team" className="display text-2xl">{team.name}</h3>
-      <p className="mb-3 text-muted">{team.managerName}</p>
+      <div className="mb-4 flex items-center gap-4">
+        <TeamBadge team={team} size="lg" />
+        <div className="min-w-0">
+          <h3 id="team" className="display text-3xl wrap-anywhere">{team.name}</h3>
+          <p className="text-muted">{team.managerName}</p>
+          {team.catchphrase && <p className="mt-1 wrap-anywhere italic">&ldquo;{team.catchphrase}&rdquo;</p>}
+        </div>
+      </div>
       {rows.length === 0 ? <p className="panel p-4 text-muted">No starts yet.</p> : (
         <ul className="panel divide-y divide-line">
           {rows.map((r) => (
             <li key={r.driverId} className="px-4 py-3">
-              <div className="flex items-center justify-between gap-4"><DriverLink leagueId={leagueId} id={r.driverId} info={info(r.driverId)} /><StartsMeter count={r.count} cap={starts.cap} /></div>
+              <div className="flex items-center justify-between gap-4"><DriverLink leagueId={leagueId} id={r.driverId} info={info(r.driverId)} /><StartsMeter row={r} cap={starts.cap} /></div>
               {r.count > 0 && (
                 <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1.5 text-sm">
                   <span className="text-muted">{points(r.points)} points{r.avgFinish != null && <>, {r.avgFinish.toFixed(1)} average finish</>}</span>

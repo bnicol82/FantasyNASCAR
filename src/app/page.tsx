@@ -3,6 +3,7 @@ import Link from "next/link";
 import { RaceBanner } from "@/components/race-banner";
 import { LocalTime } from "@/components/time";
 import { getUser } from "@/lib/auth";
+import { TeamBadge } from "@/components/team-badge";
 import { ordinal, plural, points, record } from "@/lib/format";
 import { lineupLocked } from "@/lib/game/race-window";
 import { FORMAT_INFO, FORMATS, isHeadToHead } from "@/lib/game/settings";
@@ -13,6 +14,7 @@ import { getMyLeagues } from "@/lib/services/leagues";
 import { currentSeason, focusRace, getPointsRaces } from "@/lib/services/races";
 import { getLeagueScores } from "@/lib/services/scores";
 import { toBanner } from "@/lib/services/view";
+import { standingNote } from "@/lib/standing";
 import { JoinByCode } from "./join-by-code";
 
 export default async function HomePage() {
@@ -39,6 +41,7 @@ export default async function HomePage() {
               <li key={c.league.id}>
                 <Link href={c.href} className="panel grid h-full grid-cols-[1fr_auto] gap-x-4 gap-y-3 p-5 hover:border-action">
                   <div className="min-w-0">
+                    <p className="mb-2 flex items-center gap-2 font-semibold"><TeamBadge team={c.team} size="sm" /><span className="truncate">{c.team.name}</span></p>
                     <h2 className="display truncate text-3xl uppercase">{c.league.name}</h2>
                     <p className="text-muted">{FORMAT_INFO[c.league.format].name}{isHeadToHead(c.league.settings) && ", head to head"}, {seriesShort(c.league.seriesId)} {c.league.season}</p>
                   </div>
@@ -47,7 +50,7 @@ export default async function HomePage() {
                     <p className="text-sm text-muted">of {plural(c.teamCount, "team")}</p>
                     {c.scored && c.record && <p className="font-bold">{record(c.record)}</p>}
                   </div>
-                  <p className={`col-span-2 border-t border-line pt-3 ${c.urgent ? "font-bold text-caution" : "text-muted"}`}>{c.status}{c.scored && !c.urgent && `. ${points(c.points)} points so far`}</p>
+                  <p className={`col-span-2 border-t border-line pt-3 ${c.urgent ? "font-bold text-caution" : "text-muted"}`}>{c.status}{c.scored && !c.urgent && `. ${c.playoffs ?? `${points(c.points)} points so far`}`}</p>
                 </Link>
               </li>
             ))}
@@ -64,7 +67,7 @@ async function leagueStatus({ league, team }: Awaited<ReturnType<typeof getMyLea
   const base = `/leagues/${league.id}`;
   const { standings } = await getLeagueScores(league.id);
   const me = standings.find((s) => s.teamId === team.id);
-  const common = { rank: me?.rank ?? 1, points: me?.points ?? 0, record: me?.record ?? null, scored: (me?.points ?? 0) > 0 || (standings[0]?.points ?? 0) > 0, urgent: false, href: base };
+  const common = { rank: me?.rank ?? 1, points: me?.points ?? 0, record: me?.record ?? null, playoffs: me?.playoff ? standingNote(me) : null, scored: (me?.points ?? 0) > 0 || (standings[0]?.points ?? 0) > 0, urgent: false, href: base };
   const race = focusRace((await getPointsRaces(league.seriesId, league.season)).filter((r) => r.week! >= league.startWeek));
   if (!race) return { ...common, href: `${base}/standings`, status: "Season complete" };
 
@@ -73,6 +76,8 @@ async function leagueStatus({ league, team }: Awaited<ReturnType<typeof getMyLea
   if (league.format === "season_draft" && draft?.status === "scheduled") {
     return { ...common, href: `${base}/draft`, status: draft.scheduledAt ? <>Drafts <LocalTime at={draft.scheduledAt.toISOString()} /></> : "Waiting to draft" };
   }
+  // Nothing left for these teams to do, so don't nag them about a lineup.
+  if (race.isPlayoff && me?.playoff && (me.playoff === "missed" || me.playoff.state === "out")) return { ...common, status: `Next race: ${race.name}` };
   if (lineupLocked(race, new Date())) return { ...common, urgent: race.status === "live", status: race.status === "live" ? `Live now: ${race.name}` : `${race.name} is about to start` };
   if (league.format === "weekly_draft" && draft?.status === "scheduled" && draft.raceId === race.id) {
     return { ...common, href: `${base}/draft`, status: draft.scheduledAt ? <>Next draft <LocalTime at={draft.scheduledAt.toISOString()} /></> : "Waiting to draft" };

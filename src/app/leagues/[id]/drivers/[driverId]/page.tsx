@@ -3,6 +3,7 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { DriverProfile } from "@/components/driver-profile";
 import { StartsMeter } from "@/components/starts";
+import { TeamBadge } from "@/components/team-badge";
 import { getDriver, getDriverView } from "@/lib/services/drivers";
 import { requireMember } from "@/lib/services/leagues";
 import { getRosters } from "@/lib/services/lineups";
@@ -22,7 +23,7 @@ export default async function LeagueDriverPage({ params, searchParams }: Props) 
   if (!view) notFound();
   const [news, starts, rosters] = await Promise.all([
     getDriverNews(view.driver.fullName),
-    getLeagueStarts(league, teams.map((t) => t.id)),
+    getLeagueStarts(league, teams.map((t) => t.id), team.id),
     league.format === "season_draft" ? getRosters(league.id) : [],
   ]);
   const owner = rosters.find((r) => r.driverId === view.driver.id)?.teamId;
@@ -36,8 +37,8 @@ export default async function LeagueDriverPage({ params, searchParams }: Props) 
         <ul className="panel divide-y divide-line">
           {rows.map(({ team: t, row }) => (
             <li key={t.id} className={`flex items-center justify-between gap-4 px-4 py-2.5 ${t.id === team.id ? "bg-you" : ""}`}>
-              <Link href={`/leagues/${league.id}/starts?team=${t.id}`} className="min-w-0 truncate font-semibold underline-offset-4 hover:text-action hover:underline">{t.name}{t.id === owner && <span className="font-normal text-muted">, owner</span>}</Link>
-              <StartsMeter count={row?.count ?? 0} cap={starts.cap} bar={false} />
+              <Link href={`/leagues/${league.id}/drivers/starts?team=${t.id}`} className="flex min-w-0 items-center gap-2.5 font-semibold underline-offset-4 hover:text-action hover:underline"><TeamBadge team={t} size="sm" /><span className="truncate">{t.name}{t.id === owner && <span className="font-normal text-muted">, owner</span>}</span></Link>
+              <StartsMeter row={row} cap={starts.cap} bar={false} />
             </li>
           ))}
         </ul>

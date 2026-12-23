@@ -27,6 +27,7 @@ export async function syncSchedule(season: number) {
       set: {
         week: excluded("week"), name: excluded("name"), trackName: excluded("track_name"), scheduledAt: excluded("scheduled_at"),
         startTbd: excluded("start_tbd"),
+        lineupsSeen: sql`${races.lineupsSeen} or (${races.scheduledAt} <= now() and excluded.scheduled_at > now())`,
         tv: excluded("tv"), laps: excluded("laps"), distance: excluded("distance"), isPlayoff: excluded("is_playoff"),
         winnerDriverId: excluded("winner_driver_id"),
         // The race weekend feed can list a stage the schedule doesn't; keep the fuller list.

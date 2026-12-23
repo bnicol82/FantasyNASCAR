@@ -1,12 +1,17 @@
 "use client";
 
 import { Check, Copy } from "lucide-react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
-import { deleteLeagueAction, removeTeamAction, renameTeamAction, updateRulesAction } from "@/app/actions";
+import { deleteLeagueAction, removeTeamAction, replaceFullTimeAction, updateRulesAction } from "@/app/actions";
+import { DriverRow, type RowDriver } from "@/components/driver";
 import { RulesFields, type Rules } from "@/components/rules-fields";
+import { TeamBadge, type BadgeTeam } from "@/components/team-badge";
+import { LocalTime } from "@/components/time";
 import { useAction } from "@/components/use-action";
 import { plural } from "@/lib/format";
+import { REPLACE_REASONS, type ReplaceReason } from "@/lib/game/full-time";
 import type { LeagueFormat } from "@/lib/game/settings";
 
 export function InviteBox({ code, open, spots }: { code: string; open: boolean; spots: number }) {
@@ -28,11 +33,10 @@ export function InviteBox({ code, open, spots }: { code: string; open: boolean; 
   );
 }
 
-export function TeamList({ leagueId, teams, myTeamId, commissionerId, isCommissioner, headToHead }: {
-  leagueId: string; teams: { id: string; name: string; manager: string; userId: string }[]; myTeamId: string; commissionerId: string; isCommissioner: boolean; headToHead: boolean;
+export function TeamList({ leagueId, teams, myTeamId, isCommissioner, headToHead }: {
+  leagueId: string; teams: (BadgeTeam & { catchphrase: string | null; manager: string; commissioner: boolean })[]; myTeamId: string; isCommissioner: boolean; headToHead: boolean;
 }) {
   const router = useRouter();
-  const [editing, setEditing] = useState(false);
   const [confirm, setConfirm] = useState<string | null>(null);
   const { pending, error, run } = useAction();
   return (
@@ -44,31 +48,98 @@ export function TeamList({ leagueId, teams, myTeamId, commissionerId, isCommissi
           const canRemove = mine ? !isCommissioner : isCommissioner;
           return (
             <li key={t.id} className="flex flex-wrap items-center justify-between gap-3 px-4 py-3">
-              {mine && editing ? (
-                <form className="flex w-full gap-2" onSubmit={(e) => { e.preventDefault(); const v = String(new FormData(e.currentTarget).get("name")); run(() => renameTeamAction(leagueId, v), () => setEditing(false)); }}>
-                  <input name="name" aria-label="Team name" className="input" defaultValue={t.name} maxLength={40} autoFocus />
-                  <button className="btn btn-primary" disabled={pending}>Save</button>
-                </form>
-              ) : (
-                <>
-                  <div className="min-w-0"><p className="truncate font-bold">{t.name}</p><p className="text-sm text-muted">{t.manager}{t.userId === commissionerId && ", commissioner"}</p></div>
-                  <div className="flex gap-2">
-                    {mine && <button type="button" className="btn btn-quiet btn-sm" onClick={() => setEditing(true)}>Rename</button>}
-                    {canRemove && (confirm === t.id ? (
-                      <>
-                        <button type="button" className="btn btn-danger btn-sm" disabled={pending} onClick={() => run(() => removeTeamAction(leagueId, t.id), () => { setConfirm(null); if (mine) router.push("/"); })}>{mine ? "Yes, leave" : "Yes, remove"}</button>
-                        <button type="button" className="btn btn-quiet btn-sm" onClick={() => setConfirm(null)}>Keep</button>
-                      </>
-                    ) : <button type="button" className="btn btn-quiet btn-sm" onClick={() => setConfirm(t.id)}>{mine ? "Leave league" : "Remove"}</button>)}
-                  </div>
-                </>
-              )}
+              <div className="flex min-w-0 flex-1 basis-56 items-center gap-3">
+                <TeamBadge team={t} />
+                <div className="min-w-0">
+                  <p className="truncate font-bold">{t.name}</p>
+                  <p className="text-sm text-muted">{t.manager}{t.commissioner && ", commissioner"}</p>
+                  {t.catchphrase && <p className="text-sm wrap-anywhere italic">&ldquo;{t.catchphrase}&rdquo;</p>}
+                </div>
+              </div>
+              <div className="flex gap-2">
+                {mine && <Link href={`/leagues/${leagueId}/team`} className="btn btn-quiet btn-sm">Edit team</Link>}
+                {canRemove && (confirm === t.id ? (
+                  <>
+                    <button type="button" className="btn btn-danger btn-sm" disabled={pending} onClick={() => run(() => removeTeamAction(leagueId, t.id), () => { setConfirm(null); if (mine) router.push("/"); })}>{mine ? "Yes, leave" : "Yes, remove"}</button>
+                    <button type="button" className="btn btn-quiet btn-sm" onClick={() => setConfirm(null)}>Keep</button>
+                  </>
+                ) : <button type="button" className="btn btn-quiet btn-sm" onClick={() => setConfirm(t.id)}>{mine ? "Leave league" : "Remove"}</button>)}
+              </div>
             </li>
           );
         })}
       </ul>
       {confirm && <p className="mt-2 text-sm text-muted">Leaving deletes the team&apos;s lineups and scores for good.{headToHead && " Matchups against it will count against the league average instead, which can change past results."}</p>}
       {error && <p role="alert" className="mt-2 font-semibold text-stop">{error}</p>}
+    </section>
+  );
+}
+
+const REASON: Record<ReplaceReason, string> = { injured: "Injured", disqualified: "Disqualified from racing" };
+
+/** Every team's full-time drivers. The commissioner can replace one who can't race. */
+export function FullTimeList({ leagueId, slots, isCommissioner, teams, replaced, drivers }: {
+  leagueId: string; slots: number; isCommissioner: boolean; teams: (BadgeTeam & { picks: { driverId: number; locked: boolean }[] })[];
+  replaced: { id: string; teamId: string; driverId: number; reason: ReplaceReason; at: string }[]; drivers: (RowDriver & { id: number })[];
+}) {
+  const [editing, setEditing] = useState<{ teamId: string; driverId: number } | null>(null);
+  const [reason, setReason] = useState<ReplaceReason>("injured");
+  const [incoming, setIncoming] = useState("");
+  const { pending, error, setError, run } = useAction();
+  const byId = new Map(drivers.map((d) => [d.id, d]));
+  const nameOf = (id: number) => byId.get(id)?.name ?? `Driver ${id}`;
+  const close = () => { setEditing(null); setIncoming(""); setReason("injured"); };
+  return (
+    <section aria-labelledby="full-time">
+      <h2 id="full-time" className="display text-3xl uppercase">Full-time drivers</h2>
+      <p className="mt-1 mb-3 max-w-2xl text-muted">
+        Each team can name {plural(slots, "driver")} who can start every race. Picks show up here once they lock at the start of a race. {isCommissioner ? "You can replace a locked driver who is injured or disqualified from racing." : "After that only the commissioner can replace one, for an injury or a disqualification."}
+      </p>
+      <ul className="grid gap-3 md:grid-cols-2">
+        {teams.map((t) => {
+          const locked = t.picks.filter((p) => p.locked);
+          return (
+            <li key={t.id} className="panel min-w-0 divide-y divide-line">
+              <p className="flex items-center gap-2.5 px-4 py-2.5 font-bold"><TeamBadge team={t} size="sm" /><span className="truncate">{t.name}</span></p>
+              {locked.length === 0 && <p className="px-4 py-3 text-muted">None locked yet.</p>}
+              {locked.map(({ driverId }) => {
+                const d = byId.get(driverId) ?? { id: driverId, first: "", last: nameOf(driverId), name: nameOf(driverId), photo: null, car: "", team: null };
+                const open = editing?.teamId === t.id && editing.driverId === driverId;
+                return (
+                  <div key={driverId} className="px-4 py-2.5">
+                    <DriverRow driver={d} size="sm" detail={d.team}>
+                      {isCommissioner && !open && <button type="button" className="btn btn-quiet btn-sm" onClick={() => { close(); setError(null); setEditing({ teamId: t.id, driverId }); }}>Replace<span className="sr-only"> {d.name}</span></button>}
+                    </DriverRow>
+                    {open && (
+                      <form className="mt-3 space-y-3" onSubmit={(e) => { e.preventDefault(); run(() => replaceFullTimeAction(leagueId, t.id, driverId, incoming ? Number(incoming) : null, reason), close); }}>
+                        <label className="block text-sm font-semibold">Why
+                          <select className="input mt-1 font-normal" value={reason} onChange={(e) => setReason(e.target.value as ReplaceReason)}>{REPLACE_REASONS.map((r) => <option key={r} value={r}>{REASON[r]}</option>)}</select>
+                        </label>
+                        <label className="block text-sm font-semibold">New full-time driver
+                          <select className="input mt-1 font-normal" value={incoming} onChange={(e) => setIncoming(e.target.value)}>
+                            <option value="">Let the team choose</option>
+                            {drivers.filter((x) => !locked.some((p) => p.driverId === x.id)).map((x) => <option key={x.id} value={x.id}>{x.name}{x.car && ` (${x.car})`}</option>)}
+                          </select>
+                        </label>
+                        <div className="flex flex-wrap items-center gap-2">
+                          <button className="btn btn-primary btn-sm" disabled={pending}>Replace {d.last}</button>
+                          <button type="button" className="btn btn-quiet btn-sm" onClick={close}>Cancel</button>
+                          {error && <p role="alert" className="text-sm font-semibold text-stop">{error}</p>}
+                        </div>
+                      </form>
+                    )}
+                  </div>
+                );
+              })}
+            </li>
+          );
+        })}
+      </ul>
+      {replaced.length > 0 && (
+        <ul className="mt-3 space-y-1 text-sm text-muted">
+          {replaced.map((r) => <li key={r.id}><LocalTime at={r.at} />: {teams.find((t) => t.id === r.teamId)?.name} replaced {nameOf(r.driverId)} ({REASON[r.reason].toLowerCase()}).</li>)}
+        </ul>
+      )}
     </section>
   );
 }

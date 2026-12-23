@@ -2,9 +2,10 @@ import { and, inArray } from "drizzle-orm";
 import { cache } from "react";
 import { db, lineups } from "@/lib/db";
 import { compareRecords, scoreMatchups, tally, type Matchup, type TeamRecord } from "@/lib/game/matchups";
+import { runPlayoffs, splitSeason, type Playoffs, type PlayoffTeam } from "@/lib/game/playoffs";
 import { lineupLocked } from "@/lib/game/race-window";
 import { roundPoints, scoreDriver, type DriverScore } from "@/lib/game/scoring";
-import { isHeadToHead } from "@/lib/game/settings";
+import { isHeadToHead, playoffRules } from "@/lib/game/settings";
 import { getLeague, getTeams } from "./leagues";
 import { getPairings } from "./matchups";
 import { getPointsRaces, getRaceStats, type Race } from "./races";
@@ -21,6 +22,8 @@ export type StandingRow = {
   teamId: string; rank: number; points: number; wins: number; best: number; behind: number; lastWeek: number | null;
   /** Only in head-to-head leagues. */
   record: TeamRecord | null;
+  /** Once the playoffs begin, `rank` is the place in them and the rest of the row stays as the regular season left it. */
+  playoff: PlayoffTeam | "missed" | null;
 };
 
 const EMPTY: DriverScore = { total: 0, lines: [] };
@@ -35,7 +38,8 @@ export const getLeagueScores = cache(async (leagueId: string) => {
   const all = await getPointsRaces(league.seriesId, league.season);
   // Lineups are a secret until they lock, so nothing about a later race may be read here.
   const now = new Date();
-  const locked = all.filter((r) => r.week! >= league.startWeek && lineupLocked(r, now));
+  const season = all.filter((r) => r.week! >= league.startWeek);
+  const locked = season.filter((r) => lineupLocked(r, now));
   const raceIds = locked.map((r) => r.id);
 
   const [stats, pairings, rows] = await Promise.all([
@@ -71,9 +75,29 @@ export const getLeagueScores = cache(async (leagueId: string) => {
   // Between the scheduled start and the green flag lineups can be seen, but there's nothing to add up.
   const races = locked.filter((r) => r.status !== "scheduled");
   const ids = teams.map((t) => t.id);
-  const records = isHeadToHead(league.settings) ? tally(ids, races.filter((r) => r.status === "final").map((r) => matchups.get(r.id)!)) : null;
-  return { races, byRace, matchups, standings: rankTeams(ids, races, byRace, records) };
+  const { regular, playoffs: postseason } = splitSeason(league.settings, season);
+  const counting = races.filter((r) => regular.includes(r));
+  const records = isHeadToHead(league.settings) ? tally(ids, counting.filter((r) => r.status === "final").map((r) => matchups.get(r.id)!)) : null;
+  const regularStandings = rankTeams(ids, counting, byRace, records);
+
+  // They begin when the regular season is in the books. A race that never got run can't hold them up forever.
+  const begun = postseason.length > 0 && (regular.every((r) => r.status === "final") || locked.some((r) => postseason.includes(r)));
+  const playoffs = begun
+    ? runPlayoffs({
+        rules: playoffRules(league.settings)!, season: regularStandings.map((s) => s.teamId), races: postseason,
+        points: (raceId, teamId) => byRace.get(raceId)?.get(teamId)?.points ?? 0,
+      })
+    : null;
+  return { races, byRace, matchups, regular, postseason, regularStandings, playoffs, standings: playoffs ? playoffOrder(regularStandings, playoffs) : regularStandings };
 });
+
+/** Playoff teams first, in playoff order, then everyone who missed out. */
+function playoffOrder(season: StandingRow[], playoffs: Playoffs): StandingRow[] {
+  const rows = new Map(season.map((s) => [s.teamId, s]));
+  const inside = playoffs.teams.map((t): StandingRow => ({ ...rows.get(t.teamId)!, rank: t.rank, playoff: t }));
+  const outside = season.filter((s) => !playoffs.teams.some((t) => t.teamId === s.teamId));
+  return [...inside, ...outside.map((s, i): StandingRow => ({ ...s, rank: inside.length + i + 1, playoff: "missed" }))];
+}
 
 /** By record when there is one, then by points. */
 export function rankTeams(
@@ -82,7 +106,7 @@ export function rankTeams(
   byRace: Map<number, Map<string, Pick<TeamRaceScore, "points">>>,
   records: Map<string, TeamRecord> | null = null,
 ): StandingRow[] {
-  const rows = teamIds.map((teamId) => ({ teamId, points: 0, wins: 0, best: 0, lastWeek: null as number | null, record: records?.get(teamId) ?? null }));
+  const rows = teamIds.map((teamId) => ({ teamId, points: 0, wins: 0, best: 0, lastWeek: null as number | null, record: records?.get(teamId) ?? null, playoff: null }));
   for (const race of races) {
     const scored = byRace.get(race.id);
     if (!scored?.size) continue;

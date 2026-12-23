@@ -1,9 +1,9 @@
 "use client";
 
 import { useId, useState, type ReactNode } from "react";
-import { duration, plural } from "@/lib/format";
+import { duration, ordinal, plural } from "@/lib/format";
 import { SCORING_PRESETS, type Scoring } from "@/lib/game/scoring";
-import { isHeadToHead, rosterSize, STANDINGS, STANDINGS_INFO, type LeagueFormat, type LeagueSettings } from "@/lib/game/settings";
+import { CHAMPIONSHIP, CHAMPIONSHIP_INFO, DEFAULT_PLAYOFFS, isHeadToHead, rosterSize, STANDINGS, STANDINGS_INFO, type LeagueFormat, type LeagueSettings, type PlayoffRules } from "@/lib/game/settings";
 
 export type Rules = { settings: LeagueSettings; scoring: Scoring; maxTeams: number; draftAt: string | null };
 
@@ -94,6 +94,9 @@ export function RulesFields({ format, value, onChange }: { format: LeagueFormat;
   const roster = rosterSize(format, settings);
   const drafts = format !== "weekly_starts";
   const needed = value.maxTeams * roster;
+  // Leagues made before there were playoffs have nothing stored.
+  const playoffs = settings.playoffs ?? DEFAULT_PLAYOFFS;
+  const setPlayoffs = (patch: Partial<PlayoffRules>) => set({ playoffs: { ...playoffs, ...patch } });
 
   return (
     <div className="grid gap-4 lg:grid-cols-2">
@@ -104,6 +107,35 @@ export function RulesFields({ format, value, onChange }: { format: LeagueFormat;
           ))}
         </div>
         {isHeadToHead(settings) && <p className="mt-3 text-sm text-muted">Everyone faces every other team once before any rematches. With an odd number of teams, the one left over faces the average score of the other teams, so nobody sits out a week.</p>}
+      </Group>
+
+      <Group title="Playoffs" wide>
+        <Toggle
+          label="Finish the season with playoffs"
+          hint="They start when NASCAR's playoffs do and always go by total points, even in head-to-head leagues. The lowest team goes home every three races, until three are left for the championship race."
+          checked={playoffs.enabled}
+          onChange={(enabled) => setPlayoffs({ enabled })}
+        />
+        {playoffs.enabled && (
+          <div className="mt-2 grid gap-x-10 gap-y-5 md:grid-cols-2">
+            <div>
+              <NumberField label="Teams that make it" hint={playoffs.teams > 6 ? "With more than six, some rounds send home more than one team." : undefined} value={playoffs.teams} min={4} max={16} onChange={(teams) => setPlayoffs({ teams })} />
+              <h4 className="mt-3 font-bold">Bonus points for making the playoffs</h4>
+              <p className="text-sm text-muted">What each team starts with, by where it finished the regular season.</p>
+              <div className="mt-2 grid grid-cols-3 gap-2 sm:grid-cols-6">
+                {Array.from({ length: playoffs.teams }, (_, i) => (
+                  <NumberField key={i} compact label={ordinal(i + 1)} step={0.5} value={playoffs.bonus[i] ?? 0} min={0} max={10_000} onChange={(n) => setPlayoffs({ bonus: Array.from({ length: Math.max(playoffs.teams, playoffs.bonus.length) }, (_, j) => (j === i ? n : (playoffs.bonus[j] ?? 0))) })} />
+                ))}
+              </div>
+            </div>
+            <div>
+              <h4 className="mt-2 font-bold">How the champion is decided</h4>
+              <div className="mt-2 grid gap-2">
+                {CHAMPIONSHIP.map((how) => <Choice key={how} group="championship" name={CHAMPIONSHIP_INFO[how].name} text={CHAMPIONSHIP_INFO[how].summary} checked={playoffs.championship === how} onChange={() => setPlayoffs({ championship: how })} />)}
+              </div>
+            </div>
+          </div>
+        )}
       </Group>
 
       <Group title="Teams and lineups">
@@ -129,6 +161,7 @@ export function RulesFields({ format, value, onChange }: { format: LeagueFormat;
             <>
               <NumberField label="Starts per driver" value={settings.startCap.max} min={1} max={38} onChange={(max) => set({ startCap: { ...settings.startCap, max } })} />
               <Toggle label="Reset for the postseason" hint="Everyone gets a fresh set of starts when the Chase begins." checked={settings.startCap.resetForPlayoffs} onChange={(resetForPlayoffs) => set({ startCap: { ...settings.startCap, resetForPlayoffs } })} />
+              <NumberField label="Full-time drivers" hint="Drivers each team can name who start as often as they like. Once a pick's first race begins, only you can replace the driver, for an injury or a disqualification." value={settings.startCap.fullTime ?? 0} min={0} max={10} onChange={(fullTime) => set({ startCap: { ...settings.startCap, fullTime } })} />
             </>
           )}
         </Group>

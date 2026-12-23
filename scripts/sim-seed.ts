@@ -2,7 +2,7 @@ import "./env";
 import { eq } from "drizzle-orm";
 import { hashPassword } from "better-auth/crypto";
 import { randomUUID } from "node:crypto";
-import { account, db, draftPicks, leagues, lineups, races, teams, user } from "@/lib/db";
+import { account, db, draftPicks, fullTimeDrivers, leagues, lineups, races, teams, user } from "@/lib/db";
 import { shuffle } from "@/lib/game/draft";
 import { SCORING_PRESETS } from "@/lib/game/scoring";
 import { DEFAULT_SETTINGS, type LeagueFormat, type LeagueSettings } from "@/lib/game/settings";
@@ -52,7 +52,14 @@ async function build(name: string, format: LeagueFormat, scoring: keyof typeof S
   return { league: (await getLeague(id))!, teams: await getTeams(id) };
 }
 
-const starts = await build("Sunday Drivers", "weekly_starts", "nascar", true);
+const LOOKS = [["icon:flag:7", "Finish first, or finish trying"], ["icon:wrench:1", "Tighten this"], [null, "Turn left. Repeat."], ["icon:rocket:5", null], ["icon:swords:0", "If you ain't rubbin', you ain't racin'"], ["icon:turtle:3", "Slow and steady wins absolutely nothing"]] as const;
+const dress = (list: { id: string }[]) => Promise.all(list.map((t, i) => db.update(teams).set({ logo: LOOKS[i]![0], catchphrase: LOOKS[i]![1] }).where(eq(teams.id, t.id))));
+
+const cap = DEFAULT_SETTINGS.weekly_starts.startCap;
+const starts = await build("Sunday Drivers", "weekly_starts", "nascar", true, { startCap: { ...cap, fullTime: 2 }, playoffs: { ...DEFAULT_SETTINGS.weekly_starts.playoffs, enabled: true, teams: 4 } });
+await dress(starts.teams);
+// Everyone named one before the season, and the demo manager has a spot to fill.
+for (const [i, t] of starts.teams.entries()) await db.insert(fullTimeDrivers).values({ teamId: t.id, driverId: pool[i]!, addedAt: t.createdAt });
 for (const race of [...past, next]) {
   for (const t of starts.teams) {
     // The demo manager still has a decision to make for the next race.
@@ -62,7 +69,8 @@ for (const race of [...past, next]) {
   }
 }
 
-const dynasty = await build("Backstretch Keepers", "season_draft", "stats", true, { standings: "head_to_head" });
+const dynasty = await build("Backstretch Keepers", "season_draft", "stats", true, { standings: "head_to_head", playoffs: { ...DEFAULT_SETTINGS.season_draft.playoffs, enabled: true, championship: "points" } });
+await dress(dynasty.teams);
 const draft = await tickDraft(dynasty.league, await startDraft(dynasty.league, (await getCurrentDraft(dynasty.league))!), new Date(Date.now() + 86_400_000));
 const picks = await db.select().from(draftPicks).where(eq(draftPicks.draftId, draft.id));
 for (const race of [...past, next]) {

@@ -30,10 +30,29 @@ export const STANDINGS_INFO: Record<(typeof STANDINGS)[number], { name: string; 
   head_to_head: { name: "Head to head", summary: "Face one other team each race. The higher score gets the win, and the best record leads the league. Total points break ties." },
 };
 
+export const CHAMPIONSHIP = ["race", "points"] as const;
+export const CHAMPIONSHIP_INFO: Record<(typeof CHAMPIONSHIP)[number], { name: string; summary: string }> = {
+  race: { name: "Win the last race", summary: "Of the three teams left, whoever scores the most in the championship race wins it all." },
+  points: { name: "Most playoff points", summary: "Of the three teams left, whoever has the most total points from the whole playoffs wins it all." },
+};
+export const DEFAULT_PLAYOFFS = { enabled: false, teams: 6, bonus: [50, 40, 30, 20, 10, 0], championship: "race" as (typeof CHAMPIONSHIP)[number] };
+
 export const settingsSchema = z
   .object({
-    /** Leagues made before this was a choice don't have it stored, so read it with isHeadToHead. */
+    /**
+     * Leagues made before a setting existed don't have it stored, whatever the types say. Those settings have a
+     * default here and are read with a helper: isHeadToHead, playoffRules, fullTimeSlots.
+     */
     standings: z.enum(STANDINGS).default("points"),
+    playoffs: z
+      .object({
+        enabled: z.boolean(),
+        teams: z.number().int().min(4).max(16),
+        /** Points each team starts the playoffs with, best regular season first. */
+        bonus: z.array(z.number().min(0).max(10_000)).max(16),
+        championship: z.enum(CHAMPIONSHIP),
+      })
+      .default(DEFAULT_PLAYOFFS),
     starters: z.number().int().min(1).max(10),
     garage: z.object({ enabled: z.boolean(), slots: z.number().int().min(1).max(3) }),
     /** Extra roster spots that never score. Only used by season drafts. */
@@ -43,6 +62,8 @@ export const settingsSchema = z
       max: z.number().int().min(1).max(38),
       /** Give everyone a fresh set of starts when the postseason begins. */
       resetForPlayoffs: z.boolean(),
+      /** Drivers each team can name who don't count toward the cap. */
+      fullTime: z.number().int().min(0).max(10).default(0),
     }),
     draft: z.object({
       pickSeconds: z.number().int().min(15).max(86_400),
@@ -61,36 +82,43 @@ export type LeagueSettings = z.infer<typeof settingsSchema>;
 export const DEFAULT_SETTINGS: Record<LeagueFormat, LeagueSettings> = {
   season_draft: {
     standings: "points",
+    playoffs: DEFAULT_PLAYOFFS,
     starters: 3,
     garage: { enabled: true, slots: 1 },
     bench: 1,
-    startCap: { enabled: false, max: 10, resetForPlayoffs: true },
+    startCap: { enabled: false, max: 10, resetForPlayoffs: true, fullTime: 0 },
     draft: { pickSeconds: 90, order: "random", hoursBeforeRace: 24 },
     freeAgents: true,
     carryOver: true,
   },
   weekly_starts: {
     standings: "points",
+    playoffs: DEFAULT_PLAYOFFS,
     starters: 5,
     garage: { enabled: true, slots: 1 },
     bench: 0,
-    startCap: { enabled: true, max: 10, resetForPlayoffs: true },
+    startCap: { enabled: true, max: 10, resetForPlayoffs: true, fullTime: 0 },
     draft: { pickSeconds: 90, order: "random", hoursBeforeRace: 24 },
     freeAgents: false,
     carryOver: false,
   },
   weekly_draft: {
     standings: "points",
+    playoffs: DEFAULT_PLAYOFFS,
     starters: 3,
     garage: { enabled: true, slots: 1 },
     bench: 0,
-    startCap: { enabled: false, max: 10, resetForPlayoffs: true },
+    startCap: { enabled: false, max: 10, resetForPlayoffs: true, fullTime: 0 },
     draft: { pickSeconds: 60, order: "reverse_standings", hoursBeforeRace: 24 },
     freeAgents: false,
     carryOver: false,
   },
 };
 
+export type PlayoffRules = LeagueSettings["playoffs"];
+/** Null when the league doesn't have playoffs. */
+export const playoffRules = (s: LeagueSettings): PlayoffRules | null => (s.playoffs?.enabled ? s.playoffs : null);
+export const fullTimeSlots = (s: LeagueSettings) => (s.startCap.enabled ? (s.startCap.fullTime ?? 0) : 0);
 export const isHeadToHead = (s: LeagueSettings) => s.standings === "head_to_head";
 
 export const garageSlots = (s: LeagueSettings) => (s.garage.enabled ? s.garage.slots : 0);

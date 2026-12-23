@@ -2,13 +2,14 @@ import { and, eq } from "drizzle-orm";
 import { db, garageSwaps, lineups } from "@/lib/db";
 import { garageWindow } from "@/lib/game/race-window";
 import { fieldAwards, scoreDriver } from "@/lib/game/scoring";
+import { standingNote } from "@/lib/standing";
 import type { League } from "./leagues";
 import { getEntries, toStats, type Race } from "./races";
 import { getLeagueScores } from "./scores";
 
 /** Everything the scoreboard and the in-race garage need, shaped for polling. */
 export async function getRaceView(league: League, race: Race, myTeamId: string) {
-  const [entries, { byRace, matchups, standings }, mine, swaps] = await Promise.all([
+  const [entries, { byRace, matchups, standings, postseason, playoffs }, mine, swaps] = await Promise.all([
     getEntries(race.id),
     getLeagueScores(league.id),
     db.query.lineups.findFirst({ where: and(eq(lineups.teamId, myTeamId), eq(lineups.raceId, race.id)) }),
@@ -16,6 +17,7 @@ export async function getRaceView(league: League, race: Race, myTeamId: string) 
   ]);
   const awards = fieldAwards(entries.map((e) => e.entry));
   const scored = byRace.get(race.id);
+  const round = playoffs ? postseason.findIndex((r) => r.id === race.id) : -1;
   return {
     race: {
       id: race.id, week: race.week!, name: race.name, track: race.trackName, scheduledAt: race.scheduledAt.toISOString(), startTbd: race.startTbd, tv: race.tv,
@@ -29,7 +31,9 @@ export async function getRaceView(league: League, race: Race, myTeamId: string) 
     })),
     teams: standings
       .map((s) => ({
-        teamId: s.teamId, seasonPoints: s.points, seasonRank: s.rank, record: s.record,
+        teamId: s.teamId, note: standingNote(s),
+        /** Whether this race does anything for the team. In the playoffs it only does for those still in them. */
+        counts: round < 0 || (s.playoff !== null && s.playoff !== "missed" && (s.playoff.outAfter ?? Infinity) > round),
         points: scored?.get(s.teamId)?.points ?? 0,
         starters: scored?.get(s.teamId)?.starters.map((d) => d.driverId) ?? [],
         garage: scored?.get(s.teamId)?.garage.map((d) => d.driverId) ?? [],

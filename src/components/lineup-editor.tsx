@@ -1,17 +1,20 @@
 "use client";
 
-import { ArrowDownUp, Plus, Search, Warehouse, X } from "lucide-react";
+import { ArrowDown, ArrowUp, ArrowUpDown, Plus, Search, Warehouse, X } from "lucide-react";
 import { useMemo, useState } from "react";
 import { saveLineupAction } from "@/app/actions";
 import { formatOdds, oddsChance } from "@/lib/game/odds";
-import { DriverName, DriverPhoto, NumberPlate } from "./driver";
+import { DriverRow } from "./driver";
 import { OddsPanel } from "./odds-panel";
 import { useAction } from "./use-action";
 
 export type LineupDriver = {
   id: number; first: string; last: string; name: string; photo: string | null; car: string; team: string | null;
   avgFinish: number | null; points: number; top10: number; starts: number; recent: number[];
-  startsLeft: number | null; entered: boolean;
+  /** Null without a limit, and for full-time drivers. */
+  startsLeft: number | null;
+  fullTime: boolean;
+  entered: boolean;
   /** American odds to win this race. */
   odds: number | null;
 };
@@ -22,14 +25,28 @@ type Spot = { area: "starters" | "garage"; index: number };
 const pad = (ids: number[], size: number) => Array.from({ length: size }, (_, i) => ids[i] ?? null);
 const filled = (ids: (number | null)[]) => ids.filter((d): d is number => d != null);
 
-const chance = (d: LineupDriver) => (d.odds == null ? -1 : oddsChance(d.odds));
-
-const SORTS = {
-  points: { label: "Season points", by: (a: LineupDriver, b: LineupDriver) => b.points - a.points },
-  avg: { label: "Average finish", by: (a: LineupDriver, b: LineupDriver) => (a.avgFinish ?? 99) - (b.avgFinish ?? 99) },
-  odds: { label: "Vegas odds", by: (a: LineupDriver, b: LineupDriver) => chance(b) - chance(a) || b.points - a.points },
-  starts: { label: "Starts left", by: (a: LineupDriver, b: LineupDriver) => (b.startsLeft ?? 0) - (a.startsLeft ?? 0) || b.points - a.points },
-  name: { label: "Name", by: (a: LineupDriver, b: LineupDriver) => a.last.localeCompare(b.last) },
+type Sort = {
+  label: string;
+  value: (d: LineupDriver) => number | string | null;
+  /** The two ways to run, the usual one first. */
+  ways: [{ up: boolean; label: string }, { up: boolean; label: string }];
+};
+const HIGH = { up: false, label: "High to low" };
+const LOW = { up: true, label: "Low to high" };
+const SORTS: Record<"points" | "avg" | "odds" | "starts" | "name", Sort> = {
+  points: { label: "Season points", value: (d) => d.points, ways: [HIGH, LOW] },
+  avg: { label: "Average finish", value: (d) => d.avgFinish, ways: [LOW, HIGH] },
+  odds: { label: "Vegas odds", value: (d) => (d.odds == null ? null : oddsChance(d.odds)), ways: [{ up: false, label: "Favorites first" }, { up: true, label: "Longshots first" }] },
+  starts: { label: "Starts", value: (d) => d.startsLeft ?? Infinity, ways: [HIGH, LOW] },
+  name: { label: "Name", value: (d) => d.last, ways: [{ up: true, label: "A to Z" }, { up: false, label: "Z to A" }] },
+};
+const compare = ({ value }: Sort, up: boolean) => (a: LineupDriver, b: LineupDriver) => {
+  const [x, y] = [value(a), value(b)];
+  // Drivers with nothing to sort by go last either way.
+  if (x == null || y == null) return Number(x == null) - Number(y == null) || b.points - a.points;
+  if (x === y) return b.points - a.points;
+  const order = typeof x === "string" ? x.localeCompare(String(y)) : x < Number(y) ? -1 : 1;
+  return up ? order : -order;
 };
 
 export function LineupEditor(props: {
@@ -56,9 +73,18 @@ export function LineupEditor(props: {
     [props.initial, props.starterSlots, props.garageSlots],
   );
   const [slots, setSlots] = useState(saved);
+  // Start over when the stored lineup really changes, but not when the page just refreshes around unsaved edits.
+  const [stored, setStored] = useState(saved);
+  if (JSON.stringify(stored) !== JSON.stringify(saved)) {
+    setStored(saved);
+    setSlots(saved);
+  }
   const [active, setActive] = useState<Spot | null>(null);
   const [query, setQuery] = useState("");
-  const [sort, setSort] = useState<keyof typeof SORTS>("points");
+  const [sort, setSortKey] = useState<keyof typeof SORTS>("points");
+  const [flipped, setFlipped] = useState(false);
+  const setSort = (key: keyof typeof SORTS) => { setSortKey(key); setFlipped(false); };
+  const way = SORTS[sort].ways[flipped ? 1 : 0];
   const [justSaved, setJustSaved] = useState(false);
   const { pending, error, setError, run } = useAction();
 
@@ -91,56 +117,58 @@ export function LineupEditor(props: {
 
   const list = drivers
     .filter((d) => !used.has(d.id) && `${d.name} ${d.car} ${d.team ?? ""}`.toLowerCase().includes(query.trim().toLowerCase()))
-    .sort(SORTS[sort].by);
+    .sort(compare(SORTS[sort], way.up));
   const hasOdds = props.oddsAt != null;
   const openStarters = slots.starters.filter((d) => d == null).length;
 
-  const card = (spot: Spot) => {
+  /** What a phone has room for. Wider screens get columns instead. */
+  const brief = (d: LineupDriver) => (
+    <span className="lg:hidden">
+      {[d.fullTime ? "Full-time" : d.startsLeft != null && `${d.startsLeft} of ${startCap} left`, d.avgFinish != null ? `avg ${d.avgFinish.toFixed(1)}` : "no starts yet"].filter(Boolean).join(", ")}
+    </span>
+  );
+  const stats = (d: LineupDriver) => (
+    <>
+      {hasOdds && <Stat label="Odds" value={d.odds == null ? "–" : formatOdds(d.odds)} always />}
+      <Stat label="Points" value={d.points} />
+      <Stat label="Avg finish" value={d.avgFinish?.toFixed(1) ?? "–"} />
+      <Stat label="Last 3" value={d.recent.slice(0, 3).join(", ") || "–"} />
+      <Stat label={d.fullTime ? "Every race" : d.startsLeft != null ? "Starts left" : "Top 10s"} value={d.fullTime ? "Full-time" : d.startsLeft != null ? `${d.startsLeft} of ${startCap}` : d.top10} />
+    </>
+  );
+  const team = (d: LineupDriver) => (d.entered ? <span className="hidden lg:inline">{d.team ?? "Independent"}</span> : <span className="block font-semibold text-caution lg:inline">Not on the entry list</span>);
+
+  const row = (spot: Spot) => {
     const id = slots[spot.area][spot.index];
     const d = id != null ? byId.get(id) : undefined;
     const garage = spot.area === "garage";
-    const label = garage ? "garage" : `starter ${spot.index + 1}`;
     if (id == null || !d) {
       const on = target?.area === spot.area && target.index === spot.index;
+      const label = garage ? "Garage" : `Starter ${spot.index + 1}`;
       return (
-        <button
-          key={`${spot.area}${spot.index}`}
-          type="button"
-          onClick={() => setActive(spot)}
-          aria-pressed={on}
-          aria-label={`Fill ${label}`}
-          className={`flex min-h-32 flex-col items-center justify-center gap-1 rounded-lg border-2 sm:min-h-64 sm:gap-2 border-dashed p-3 text-muted hover:text-ink ${on ? "border-action bg-you text-ink" : "border-line"} ${garage ? "bg-inset" : ""}`}
-        >
-          {garage ? <Warehouse className="size-8" aria-hidden /> : <Plus className="size-8" aria-hidden />}
-          <span className="font-semibold">{garage ? "Garage" : `Starter ${spot.index + 1}`}</span>
-          <span className="text-sm">{id != null ? "Driver unavailable" : on ? "Pick a driver below" : "Empty"}</span>
-        </button>
+        <li key={spot.index}>
+          <button type="button" onClick={() => setActive(spot)} aria-pressed={on} aria-label={`Fill ${label.toLowerCase()}`} className={`flex w-full items-center gap-2.5 px-3 py-2.5 text-left sm:gap-3 sm:px-4 ${on ? "bg-you" : "text-muted hover:bg-inset hover:text-ink"}`}>
+            <span className={`grid size-14 shrink-0 place-items-center rounded-md border-2 border-dashed sm:size-16 ${on ? "border-action text-action" : "border-line"}`}>{garage ? <Warehouse className="size-6" aria-hidden /> : <Plus className="size-6" aria-hidden />}</span>
+            <span><span className="block font-semibold">{label}</span><span className="block text-sm text-muted">{id != null ? "Driver unavailable" : on ? "Pick a driver below" : "Empty"}</span></span>
+          </button>
+        </li>
       );
     }
+    const Move = garage ? ArrowUp : ArrowDown;
     return (
-      <article key={`${spot.area}${spot.index}`} className="panel relative flex flex-col overflow-hidden">
-        <DriverPhoto photo={d.photo} car={d.car} team={d.team} className="aspect-square w-full" />
-        <button type="button" onClick={() => put(spot, null)} aria-label={`Remove ${d.name}`} className="absolute right-1.5 top-1.5 grid size-9 place-items-center rounded-full bg-pit/75 text-white hover:bg-pit">
-          <X className="size-5" aria-hidden />
-        </button>
-        {garage && <span className="absolute left-0 top-2 flex items-center gap-1 bg-pit px-2 py-1 text-sm font-semibold text-white"><Warehouse className="size-4" aria-hidden />Garage</span>}
-        <div className="flex flex-1 flex-col gap-2 p-3">
-          <div className="flex items-start justify-between gap-2">
-            <DriverName first={d.first} last={d.last} />
-            <NumberPlate car={d.car} team={d.team} size="sm" />
+      <li key={spot.index} className="px-3 py-2.5 sm:px-4">
+        <DriverRow driver={d} dim={garage} detail={<>{brief(d)}{team(d)}</>}>
+          {stats(d)}
+          <div className="flex justify-end gap-1.5 lg:w-36">
+            {props.garageSlots > 0 && (
+              <button type="button" onClick={() => trade(spot)} aria-label={`Move ${d.name} to ${garage ? "starters" : "the garage"}`} className="btn btn-quiet btn-sm min-h-10 min-w-10 px-2 sm:min-h-8">
+                <Move className="size-4" aria-hidden /><span className="hidden sm:inline">{garage ? "Start" : "Garage"}</span>
+              </button>
+            )}
+            <button type="button" onClick={() => put(spot, null)} aria-label={`Remove ${d.name}`} className="btn btn-quiet btn-sm min-h-10 min-w-10 px-2 sm:min-h-8 sm:min-w-8"><X className="size-4" aria-hidden /></button>
           </div>
-          <p className="text-sm text-muted">
-            {d.avgFinish != null ? `Average finish ${d.avgFinish.toFixed(1)}` : "No starts yet"}
-            {d.startsLeft != null && <><br />{d.startsLeft} of {startCap} starts left</>}
-          </p>
-          {!d.entered && <p className="text-sm font-semibold text-caution">Not on this week&apos;s entry list</p>}
-          {props.garageSlots > 0 && (
-            <button type="button" onClick={() => trade(spot)} className="btn btn-quiet btn-sm mt-auto w-full">
-              <ArrowDownUp className="size-4" aria-hidden />{garage ? "Move to starters" : "Move to garage"}
-            </button>
-          )}
-        </div>
-      </article>
+        </DriverRow>
+      </li>
     );
   };
 
@@ -149,12 +177,19 @@ export function LineupEditor(props: {
       {props.auto && !dirty && (
         <p className="mb-4 rounded-md bg-you px-3 py-2">We filled in this lineup for you. Change anything you like before the race locks.</p>
       )}
-      <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-[repeat(auto-fit,minmax(10rem,1fr))]">
-        {slots.starters.map((_, index) => card({ area: "starters", index }))}
-        {slots.garage.map((_, index) => card({ area: "garage", index }))}
-      </div>
+      <section aria-labelledby="starters">
+        <div className="mb-3 flex items-end justify-between gap-3">
+          <h2 id="starters" className="display text-3xl uppercase">Starters</h2>
+          <p className="text-muted">{props.starterSlots - openStarters} of {props.starterSlots} set</p>
+        </div>
+        <ol className="panel divide-y divide-line overflow-hidden">{slots.starters.map((_, index) => row({ area: "starters", index }))}</ol>
+      </section>
       {props.garageSlots > 0 && (
-        <p className="mt-3 max-w-prose text-muted">Garage drivers don&apos;t score. During the race you can swap one in for a starter, right up until stage 3 begins.</p>
+        <section className="mt-6" aria-labelledby="garage">
+          <h2 id="garage" className="display mb-3 text-3xl uppercase">Garage</h2>
+          <ol className="panel divide-y divide-line overflow-hidden">{slots.garage.map((_, index) => row({ area: "garage", index }))}</ol>
+          <p className="mt-2 max-w-prose text-muted">Garage drivers don&apos;t score. During the race you can swap one in for a starter, right up until stage 3 begins.</p>
+        </section>
       )}
 
       <section className="mt-8" aria-labelledby="pool">
@@ -162,17 +197,18 @@ export function LineupEditor(props: {
           <h2 id="pool" className="display text-3xl uppercase">{props.ownedOnly ? "Your bench" : "Available drivers"}</h2>
           {!props.ownedOnly && (
             <div className="flex w-full flex-wrap gap-2 sm:w-auto">
-              <label className="relative min-w-0 flex-1">
+              <label className="relative w-full min-w-0 sm:w-auto sm:flex-1">
                 <span className="sr-only">Search drivers</span>
                 <Search className="absolute left-3 top-3 size-4 text-muted" aria-hidden />
                 <input className="input pl-9" placeholder="Name, number or team" value={query} onChange={(e) => setQuery(e.target.value)} />
               </label>
-              <label>
+              <label className="min-w-0 flex-1 sm:flex-none">
                 <span className="sr-only">Sort by</span>
                 <select className="input" value={sort} onChange={(e) => setSort(e.target.value as keyof typeof SORTS)}>
                   {Object.entries(SORTS).filter(([k]) => k !== "starts" || startCap != null).map(([k, s]) => <option key={k} value={k}>{s.label}</option>)}
                 </select>
               </label>
+              <button type="button" className="btn btn-quiet shrink-0" onClick={() => setFlipped(!flipped)} aria-label={`${way.label}. Reverse the order`}><ArrowUpDown className="size-4" aria-hidden />{way.label}</button>
             </div>
           )}
         </div>
@@ -189,24 +225,13 @@ export function LineupEditor(props: {
           {list.map((d) => {
             const spent = d.startsLeft === 0;
             return (
-              <li key={d.id} className={`grid items-center gap-3 px-3 py-2 ${hasOdds ? "grid-cols-[auto_minmax(0,1fr)_auto_auto] sm:grid-cols-[auto_minmax(0,1fr)_repeat(5,5rem)_auto]" : "grid-cols-[auto_1fr_auto] sm:grid-cols-[auto_minmax(0,1fr)_repeat(4,5.5rem)_auto]"} ${spent || !d.entered ? "text-muted" : ""}`}>
-                <NumberPlate car={d.car} team={d.team} />
-                <div className="min-w-0">
-                  <p className="truncate font-bold">{d.name}</p>
-                  <p className="truncate text-sm text-muted">
-                    {/* The line gets cut short on phones, so what matters most goes first. */}
-                    <span className="sm:hidden">{d.startsLeft != null && `${d.startsLeft} left, `}{d.avgFinish != null && `avg ${d.avgFinish.toFixed(1)}, `}</span>
-                    {d.entered ? (d.team ?? "Independent") : "Not entered this week"}
-                  </p>
-                </div>
-                {hasOdds && <Stat label="Odds" value={d.odds == null ? "–" : formatOdds(d.odds)} always />}
-                <Stat label="Points" value={d.points} />
-                <Stat label="Avg finish" value={d.avgFinish?.toFixed(1) ?? "–"} />
-                <Stat label="Last 3" value={d.recent.slice(0, 3).join(", ") || "–"} />
-                <Stat label={d.startsLeft != null ? "Starts left" : "Top 10s"} value={d.startsLeft != null ? `${d.startsLeft} of ${startCap}` : d.top10} />
-                <button type="button" className="btn btn-quiet btn-sm" disabled={!target || spent} onClick={() => add(d.id)} aria-label={`Add ${d.name}`}>
-                  <Plus className="size-4" aria-hidden />Add
-                </button>
+              <li key={d.id} className={`px-3 py-2.5 sm:px-4 ${spent || !d.entered ? "text-muted" : ""}`}>
+                <DriverRow driver={d} dim={spent || !d.entered} detail={<>{brief(d)}{team(d)}</>}>
+                  {stats(d)}
+                  <div className="flex justify-end lg:w-36">
+                    <button type="button" className="btn btn-quiet btn-sm min-h-10 sm:min-h-8" disabled={!target || spent} onClick={() => add(d.id)} aria-label={`Add ${d.name}`}><Plus className="size-4" aria-hidden />Add</button>
+                  </div>
+                </DriverRow>
               </li>
             );
           })}
@@ -234,7 +259,7 @@ export function LineupEditor(props: {
 
 function Stat({ label, value, always = false }: { label: string; value: string | number; /** Shown on phones too. */ always?: boolean }) {
   return (
-    <div className={`text-right ${always ? "" : "hidden sm:block"}`}>
+    <div className={`shrink-0 text-right lg:w-20 ${always ? "" : "hidden lg:block"}`}>
       <p className="font-semibold tabular-nums">{value}</p>
       <p className="text-xs text-muted">{label}</p>
     </div>

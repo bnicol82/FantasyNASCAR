@@ -1,17 +1,22 @@
 import type { Metadata } from "next";
-import { duration, plural } from "@/lib/format";
-import { FORMAT_INFO, garageSlots, isHeadToHead, STANDINGS_INFO } from "@/lib/game/settings";
+import { duration, plural, points } from "@/lib/format";
+import { CHAMPIONSHIP_INFO, FORMAT_INFO, fullTimeSlots, garageSlots, isHeadToHead, playoffRules, STANDINGS_INFO } from "@/lib/game/settings";
 import { ScoringSummary } from "@/components/rules-fields";
 import { db } from "@/lib/db";
+import { getFullTime } from "@/lib/services/full-time";
 import { requireMember, rulesLocked } from "@/lib/services/leagues";
-import { InviteBox, LeagueDanger, RulesEditor, TeamList } from "./manage";
+import { getDriverPool } from "@/lib/services/races";
+import { FullTimeList, InviteBox, LeagueDanger, RulesEditor, TeamList } from "./manage";
 
 export const metadata: Metadata = { title: "League" };
 
 export default async function SettingsPage({ params }: { params: Promise<{ id: string }> }) {
   const { league, team, teams, isCommissioner } = await requireMember((await params).id);
   const s = league.settings;
-  const [locked, draft] = await Promise.all([
+  const playoffs = playoffRules(s);
+  const [fullTime, pool, locked, draft] = await Promise.all([
+    getFullTime(league, team.id),
+    getDriverPool(league.seriesId, league.season),
     rulesLocked(league),
     league.format === "season_draft" ? db.query.drafts.findFirst({ where: (d, { and, eq, isNull }) => and(eq(d.leagueId, league.id), isNull(d.raceId)) }) : undefined,
   ]);
@@ -20,10 +25,15 @@ export default async function SettingsPage({ params }: { params: Promise<{ id: s
     ["Format", FORMAT_INFO[league.format].name],
     ["Won by", isHeadToHead(s) ? "Head-to-head record, then total points" : STANDINGS_INFO.points.name],
     ["Counts from", `Race ${league.startWeek}`],
+    ...(playoffs ? ([
+      ["Playoffs", `Top ${playoffs.teams} teams, total points`],
+      ["Playoff bonus", Array.from({ length: playoffs.teams }, (_, i) => points(playoffs.bonus[i] ?? 0)).join(", ")],
+      ["Champion", CHAMPIONSHIP_INFO[playoffs.championship].name],
+    ] as [string, string][]) : [["Playoffs", "None"]] as [string, string][]),
     ["Starters", String(s.starters)],
     ["Garage", slots ? `${plural(slots, "driver")}, swaps close when stage 3 starts` : "Not used"],
     ...(league.format === "season_draft" ? ([["Bench", String(s.bench)], ["Free agents", s.freeAgents ? "Open all season" : "Not allowed"]] as [string, string][]) : []),
-    ...(league.format === "weekly_starts" ? ([["Starts per driver", s.startCap.enabled ? `${s.startCap.max}${s.startCap.resetForPlayoffs ? ", reset for the postseason" : " for the season"}` : "Unlimited"]] as [string, string][]) : []),
+    ...(league.format === "weekly_starts" ? ([["Starts per driver", s.startCap.enabled ? `${s.startCap.max}${s.startCap.resetForPlayoffs ? ", reset for the postseason" : " for the season"}` : "Unlimited"], ...(s.startCap.enabled ? [["Full-time drivers", fullTimeSlots(s) ? `${fullTimeSlots(s)} per team` : "None"]] : [])] as [string, string][]) : []),
     ...(league.format === "weekly_draft" ? ([["Draft opens", `${plural(s.draft.hoursBeforeRace, "hour")} before each race`], ["Draft order", { random: "Random", rotate: "Rotates each week", reverse_standings: "Last place picks first" }[s.draft.order]]] as [string, string][]) : []),
     ...(league.format !== "weekly_starts" ? ([["Time per pick", duration(s.draft.pickSeconds)]] as [string, string][]) : []),
     ["Missed lineups", s.carryOver ? "Last week's lineup runs again" : league.format === "weekly_starts" ? "Score zero" : "Filled from your drivers"],
@@ -32,7 +42,7 @@ export default async function SettingsPage({ params }: { params: Promise<{ id: s
     <div className="mx-auto max-w-6xl space-y-8 px-4 py-6">
       <InviteBox code={league.inviteCode} open={teams.length < league.maxTeams && !(league.format === "season_draft" && draft?.status !== "scheduled")} spots={league.maxTeams - teams.length} />
       <div className="grid gap-8 lg:grid-cols-2">
-        <TeamList leagueId={league.id} myTeamId={team.id} commissionerId={league.commissionerId} isCommissioner={isCommissioner} headToHead={isHeadToHead(s)} teams={teams.map((t) => ({ id: t.id, name: t.name, manager: t.managerName, userId: t.userId }))} />
+        <TeamList leagueId={league.id} myTeamId={team.id} isCommissioner={isCommissioner} headToHead={isHeadToHead(s)} teams={teams.map((t) => ({ id: t.id, name: t.name, logo: t.logo, catchphrase: t.catchphrase, manager: t.managerName, commissioner: t.userId === league.commissionerId }))} />
         <section aria-labelledby="rules">
           <h2 id="rules" className="display mb-3 text-3xl uppercase">Rules</h2>
           <dl className="panel divide-y divide-line px-4">
@@ -42,6 +52,16 @@ export default async function SettingsPage({ params }: { params: Promise<{ id: s
           <div className="panel px-4 py-2"><ScoringSummary scoring={league.scoring} /></div>
         </section>
       </div>
+      {fullTime.slots > 0 && (
+        <FullTimeList
+          leagueId={league.id}
+          slots={fullTime.slots}
+          isCommissioner={isCommissioner}
+          teams={teams.map((t) => ({ id: t.id, name: t.name, logo: t.logo, picks: fullTime.active.get(t.id) ?? [] }))}
+          replaced={fullTime.replaced.map((r) => ({ id: r.id, teamId: r.teamId, driverId: r.driverId, reason: r.reason!, at: r.removedAt!.toISOString() }))}
+          drivers={pool.drivers.map((d) => ({ id: d.id, first: d.first, last: d.last, name: d.name, photo: d.photo, car: d.car, team: d.team }))}
+        />
+      )}
       {isCommissioner && (
         <>
           <RulesEditor leagueId={league.id} format={league.format} locked={locked} name={league.name} rules={{ settings: league.settings, scoring: league.scoring, maxTeams: league.maxTeams, draftAt: draft?.scheduledAt?.toISOString() ?? null }} />

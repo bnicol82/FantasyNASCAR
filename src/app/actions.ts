@@ -6,12 +6,16 @@ import { unstable_rethrow } from "next/navigation";
 import { z } from "zod";
 import { requireUser } from "@/lib/auth";
 import { db, draftQueues, drafts, leagues, teams } from "@/lib/db";
+import { REPLACE_REASONS, type ReplaceReason } from "@/lib/game/full-time";
 import { scoringSchema } from "@/lib/game/scoring";
 import { FORMATS, rosterSize, settingsSchema } from "@/lib/game/settings";
 import { commissionerDraftAction, makePick } from "@/lib/services/drafts";
+import { addFullTime, dropFullTime, fitFullTimeSlots, replaceFullTime } from "@/lib/services/full-time";
 import { createLeague, GameError, joinLeague, requireMember, rulesLocked } from "@/lib/services/leagues";
 import { addDrop, saveLineup, swapDuringRace } from "@/lib/services/lineups";
 import { saveOdds } from "@/lib/services/odds";
+import { updateTeam } from "@/lib/services/teams";
+import { TEAM_COLORS, TEAM_ICONS } from "@/lib/team-logo";
 
 export type Result<T = void> = { ok: true; data: T } | { ok: false; error: string };
 
@@ -124,9 +128,42 @@ export async function draftControlAction(leagueId: string, draftId: string, acti
 
 /* ---------- league management ---------- */
 
-export async function renameTeamAction(leagueId: string, teamName: string): Promise<Result> {
+const teamInput = z.object({
+  name: name("Team name"),
+  catchphrase: z.string().trim().max(80, "Your catchphrase can be up to 80 characters.").transform((s) => s.replace(/\s+/g, " ") || null),
+  /** Left out when it hasn't changed. */
+  logo: z
+    .discriminatedUnion("kind", [
+      z.object({ kind: z.literal("initials") }),
+      z.object({ kind: z.literal("icon"), icon: z.enum(TEAM_ICONS), color: z.number().int().min(0).max(TEAM_COLORS.length - 1) }),
+      z.object({ kind: z.literal("picture"), upload: z.base64().max(700_000, "That picture is too big.").transform((s) => Buffer.from(s, "base64")) }),
+    ])
+    .optional(),
+});
+export type TeamInput = z.input<typeof teamInput>;
+
+/** Everyone edits their own team, and only theirs. */
+export async function updateTeamAction(leagueId: string, input: TeamInput): Promise<Result> {
   const { team } = await requireMember(uuid.parse(leagueId));
-  return run(async () => void (await db.update(teams).set({ name: name("Team name").parse(teamName) }).where(eq(teams.id, team.id))));
+  return run(async () => updateTeam(team.id, teamInput.parse(input)));
+}
+
+export async function addFullTimeAction(leagueId: string, driver: number): Promise<Result> {
+  const { league, team } = await requireMember(uuid.parse(leagueId));
+  return run(() => addFullTime(league, team.id, driverId.parse(driver)));
+}
+
+export async function dropFullTimeAction(leagueId: string, driver: number): Promise<Result> {
+  const { league, team } = await requireMember(uuid.parse(leagueId));
+  return run(() => dropFullTime(league, team.id, driverId.parse(driver)));
+}
+
+export async function replaceFullTimeAction(leagueId: string, teamId: string, outgoing: number, incoming: number | null, reason: ReplaceReason): Promise<Result> {
+  const { league, isCommissioner } = await requireMember(uuid.parse(leagueId));
+  return run(async () => {
+    if (!isCommissioner) throw new GameError("Only the commissioner can replace a full-time driver.");
+    await replaceFullTime(league, uuid.parse(teamId), driverId.parse(outgoing), driverId.nullable().parse(incoming), z.enum(REPLACE_REASONS).parse(reason));
+  });
 }
 
 const rulesInput = z.object({
@@ -155,6 +192,7 @@ export async function updateRulesAction(leagueId: string, input: z.input<typeof 
         .update(drafts)
         .set({ rounds: roster, ...(league.format === "season_draft" && { scheduledAt: v.draftAt ? new Date(v.draftAt) : null }) })
         .where(and(eq(drafts.leagueId, league.id), eq(drafts.status, "scheduled")));
+      await fitFullTimeSlots(tx, { ...league, settings: v.settings });
     });
   });
 }

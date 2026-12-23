@@ -1,4 +1,6 @@
 import type { Metadata } from "next";
+import { History } from "lucide-react";
+import Link from "next/link";
 import { DriverTable } from "@/components/driver-table";
 import { rosterSize } from "@/lib/game/settings";
 import { getCurrentDraft } from "@/lib/services/drafts";
@@ -16,7 +18,10 @@ export default async function LeagueDriversPage({ params }: { params: Promise<{ 
   const names = new Map(teams.map((t) => [t.id, t.name]));
   return (
     <div className="mx-auto max-w-6xl px-4 py-6">
-      <h2 className="display text-3xl uppercase">Drivers</h2>
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <h2 className="display text-3xl uppercase">Drivers</h2>
+        <Link href={`/leagues/${league.id}/drivers/starts`} className="btn"><History className="size-4" aria-hidden />Starts by team</Link>
+      </div>
       <p className="mt-1 mb-4 text-muted">
         {pool.statsSeason} season stats, ranked by NASCAR points. Pick a driver for news and race results.
         {drafted && league.settings.freeAgents && " Add any driver nobody owns. Moves take effect from the next race."}

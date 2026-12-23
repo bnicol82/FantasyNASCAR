@@ -5,7 +5,7 @@ import { ordinal, points } from "@/lib/format";
 import { seriesShort } from "@/lib/nascar/series";
 import type { DriverResult, DriverView } from "@/lib/services/drivers";
 import type { Headline } from "@/lib/services/news";
-import { DriverPhoto, NumberPlate } from "./driver";
+import { DriverPhoto, CarNumber } from "./driver";
 import { LocalTime } from "./time";
 
 const FIRST_STORIES = 5;
@@ -109,7 +109,7 @@ export function DriverProfile({ view, news, base, back, children }: {
             <DriverPhoto photo={driver.photoUrl} car={car} team={team} className="h-36 rounded-lg sm:row-span-2 sm:h-56" />
             <div className="min-w-0">
               <h1 className="display uppercase"><span className="block text-2xl text-pit-muted sm:text-3xl">{driver.firstName}</span><span className="block text-5xl break-words sm:text-7xl">{driver.lastName}</span></h1>
-              <p className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1"><NumberPlate car={car} team={team} size="sm" /><span className="text-pit-muted">{[team, make].filter(Boolean).join(", ")}</span></p>
+              <p className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1"><CarNumber car={car} team={team} size="sm" /><span className="text-pit-muted">{[team, make].filter(Boolean).join(", ")}</span></p>
             </div>
             <div className="col-span-2 sm:col-span-1 sm:col-start-2">
               <div className="mb-3 flex flex-wrap items-center justify-between gap-3">

@@ -7,7 +7,7 @@ export const toBanner = (r: Race): BannerRace => ({
   laps: r.laps, currentLap: r.currentLap, flag: r.flag, stageLaps: r.stageLaps,
 });
 
-export const teamNames = (teams: Team[]) => Object.fromEntries(teams.map((t) => [t.id, { name: t.name, manager: t.managerName }]));
+export const teamNames = (teams: Team[]) => Object.fromEntries(teams.map((t) => [t.id, { id: t.id, name: t.name, manager: t.managerName, logo: t.logo, catchphrase: t.catchphrase }]));
 
 /** Race chosen by ?week=, otherwise the current one, otherwise the season's last. */
 export function pickRace(races: Race[], week: string | undefined): Race | null {

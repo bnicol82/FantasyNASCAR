@@ -9,12 +9,13 @@ import { draftControlAction, pickAction, queueAction } from "@/app/actions";
 import { duration, plural, points } from "@/lib/format";
 import { teamOnClock } from "@/lib/game/draft";
 import type { DraftState } from "@/lib/services/drafts";
-import { NumberPlate } from "./driver";
+import { CarNumber } from "./driver";
+import { TeamBadge, type BadgeTeam } from "./team-badge";
 import { countdown, LocalTime, useNow } from "./time";
 import { useAction } from "./use-action";
 
 type Driver = { id: number; name: string; last: string; car: string; team: string | null; rank: number; points: number; avgFinish: number | null; wins: number; top10: number };
-type TeamInfo = { id: string; name: string; manager: string };
+type TeamInfo = BadgeTeam & { manager: string };
 
 /** `skew` is how far this device's clock is from the server's, measured when the response arrives. */
 type Timed = DraftState & { skew: number };
@@ -131,7 +132,7 @@ export function DraftRoom(props: {
                     {available.map((d) => (
                       <tr key={d.id}>
                         <td className="td display text-xl text-muted">{d.rank}</td>
-                        <td className="td"><span className="flex items-center gap-3"><NumberPlate car={d.car} team={d.team} size="sm" /><span className="min-w-0"><span className="block font-bold">{d.name}</span><span className="block text-sm text-muted">{d.team}</span></span></span></td>
+                        <td className="td"><span className="flex items-center gap-3"><CarNumber car={d.car} team={d.team} size="sm" /><span className="min-w-0"><span className="block font-bold">{d.name}</span><span className="block text-sm text-muted">{d.team}</span></span></span></td>
                         <td className="td hidden text-right sm:table-cell">{points(d.points)}</td>
                         <td className="td hidden text-right sm:table-cell">{d.avgFinish?.toFixed(1) ?? "–"}</td>
                         <td className="td hidden text-right md:table-cell">{d.wins}</td>
@@ -163,7 +164,7 @@ export function DraftRoom(props: {
                       return d && (
                         <li key={id} className="flex items-center gap-2.5 px-3 py-2">
                           <span className="w-4 text-sm text-muted tabular-nums">{i + 1}</span>
-                          <NumberPlate car={d.car} team={d.team} size="sm" />
+                          <CarNumber car={d.car} team={d.team} size="sm" />
                           <span className="min-w-0 flex-1 truncate font-semibold">{d.name}</span>
                           {i > 0 && <button type="button" className="text-sm font-semibold text-action" onClick={() => setQueue([id, ...queue.filter((q) => q !== id)])}>To top<span className="sr-only">: {d.name}</span></button>}
                           <button type="button" aria-label={`Remove ${d.name} from queue`} className="grid size-8 place-items-center rounded-md text-muted hover:text-ink" onClick={() => setQueue(queue.filter((q) => q !== id))}><X className="size-4" aria-hidden /></button>
@@ -177,7 +178,7 @@ export function DraftRoom(props: {
                 <h2 id="mine" className="display text-3xl uppercase">Your team</h2>
                 {mine.length === 0 ? <p className="mt-2 text-muted">Your picks will show up here.</p> : (
                   <ul className="panel mt-3 divide-y divide-line">
-                    {mine.map((p) => { const d = byDriver.get(p.driverId); return d && <li key={p.pick} className="flex items-center gap-2.5 px-3 py-2"><NumberPlate car={d.car} team={d.team} size="sm" /><span className="font-semibold">{d.name}</span></li>; })}
+                    {mine.map((p) => { const d = byDriver.get(p.driverId); return d && <li key={p.pick} className="flex items-center gap-2.5 px-3 py-2"><CarNumber car={d.car} team={d.team} size="sm" /><span className="font-semibold">{d.name}</span></li>; })}
                   </ul>
                 )}
               </section>
@@ -190,7 +191,7 @@ export function DraftRoom(props: {
             <h2 id="board" className="display mb-3 text-3xl uppercase">Draft board</h2>
             <div className="panel overflow-x-auto">
               <table className="w-full table-fixed" style={{ minWidth: `${draft.order.length * 8 + 4}rem` }}>
-                <thead><tr><th className="th w-14">Rd</th>{draft.order.map((id) => <th key={id} className={`th truncate ${id === myTeamId ? "text-action" : ""}`}>{teamName(id)}</th>)}</tr></thead>
+                <thead><tr><th className="th w-14">Rd</th>{draft.order.map((id) => { const t = teams.find((x) => x.id === id); return <th key={id} className={`th ${id === myTeamId ? "text-action" : ""}`}><span className="flex items-center gap-2">{t && <TeamBadge team={t} size="sm" />}<span className="truncate">{teamName(id)}</span></span></th>; })}</tr></thead>
                 <tbody>
                   {Array.from({ length: draft.rounds }, (_, r) => (
                     <tr key={r} className="border-t border-line">
@@ -203,7 +204,7 @@ export function DraftRoom(props: {
                         const current = !before && draft.status !== "complete" && pick === draft.currentPick && teamOnClock(draft.order, pick).teamId === id;
                         return (
                           <td key={id} className={`border-l border-line p-1.5 ${current ? "bg-you" : ""}`}>
-                            {d ? <span className="flex min-w-0 items-center gap-2"><NumberPlate car={d.car} team={d.team} size="sm" /><span className="min-w-0"><span className="block truncate text-sm font-semibold">{d.last}</span>{made.auto && <span className="block text-xs text-muted">Auto</span>}</span></span>
+                            {d ? <span className="flex min-w-0 items-center gap-2"><CarNumber car={d.car} team={d.team} size="sm" /><span className="min-w-0"><span className="block truncate text-sm font-semibold">{d.last}</span>{made.auto && <span className="block text-xs text-muted">Auto</span>}</span></span>
                               : <span className="px-1 text-sm text-muted">{current ? "On the clock" : pick}</span>}
                           </td>
                         );
@@ -218,7 +219,7 @@ export function DraftRoom(props: {
           <section aria-labelledby="teams">
             <h2 id="teams" className="display text-3xl uppercase">Teams</h2>
             <p className="mt-1 text-muted">The order is set when the draft starts.</p>
-            <ul className="panel mt-3 divide-y divide-line">{teams.map((t) => <li key={t.id} className="px-4 py-3"><strong>{t.name}</strong> <span className="text-muted">{t.manager}</span></li>)}</ul>
+            <ul className="panel mt-3 divide-y divide-line">{teams.map((t) => <li key={t.id} className="flex items-center gap-3 px-4 py-3"><TeamBadge team={t} /><span className="min-w-0"><strong className="block truncate">{t.name}</strong><span className="text-sm text-muted">{t.manager}</span></span></li>)}</ul>
           </section>
         )}
       </div>

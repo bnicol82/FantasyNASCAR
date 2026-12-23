@@ -1,7 +1,8 @@
 import type { Metadata } from "next";
-import { AVERAGE, AVERAGE_NOTE, standingNote } from "@/components/matchup";
+import { AVERAGE, AVERAGE_NOTE } from "@/components/matchup";
 import { RaceBanner } from "@/components/race-banner";
 import { Scoreboard } from "@/components/race-room";
+import { TeamBadge } from "@/components/team-badge";
 import { WeekPicker } from "@/components/week-picker";
 import { lineupLocked } from "@/lib/game/race-window";
 import { garageSlots } from "@/lib/game/settings";
@@ -11,8 +12,9 @@ import { getPairings } from "@/lib/services/matchups";
 import { getPointsRaces } from "@/lib/services/races";
 import { getLeagueScores } from "@/lib/services/scores";
 import { pickRace, teamNames, toBanner } from "@/lib/services/view";
+import { standingNote } from "@/lib/standing";
 
-export const metadata: Metadata = { title: "Scoreboard" };
+export const metadata: Metadata = { title: "Scores" };
 
 export default async function ScoreboardPage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<{ week?: string }> }) {
   const { league, team, teams } = await requireMember((await params).id);
@@ -27,12 +29,18 @@ export default async function ScoreboardPage({ params, searchParams }: { params:
   const picker = <WeekPicker base={`/leagues/${league.id}/scoreboard`} week={race.week!} weeks={races.map((r) => ({ week: r.week!, name: r.name }))} />;
   if (!lineupLocked(race, now)) {
     const [pairs, { standings }] = await Promise.all([getPairings(league.id).then((all) => all.get(race.id) ?? []), getLeagueScores(league.id)]);
-    const side = (id: string | null) => (
-      <div key={id ?? "average"} className={`px-4 py-3 ${id === team.id ? "bg-you" : ""}`}>
-        <p className="truncate font-bold">{id ? teams.find((t) => t.id === id)!.name : AVERAGE}</p>
-        <p className="text-sm text-muted">{id ? standingNote(standings.find((s) => s.teamId === id)!) : AVERAGE_NOTE}</p>
-      </div>
-    );
+    const side = (id: string | null) => {
+      const t = teams.find((x) => x.id === id);
+      return (
+        <div key={id ?? "average"} className={`flex items-center gap-3 px-4 py-3 ${id === team.id ? "bg-you" : ""}`}>
+          {t && <TeamBadge team={t} />}
+          <div className="min-w-0">
+            <p className="truncate font-bold">{t?.name ?? AVERAGE}</p>
+            <p className="text-sm text-muted">{t ? standingNote(standings.find((s) => s.teamId === id)!) : AVERAGE_NOTE}</p>
+          </div>
+        </div>
+      );
+    };
     return (
       <>
         <RaceBanner race={toBanner(race)} garage={usesGarage} started={false}>{picker}</RaceBanner>

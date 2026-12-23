@@ -36,6 +36,13 @@
       "when": 1798032349777,
       "tag": "0004_matchups",
       "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "7",
+      "when": 1798034219448,
+      "tag": "0005_teams_full_time",
+      "breakpoints": true
     }
   ]
 }
