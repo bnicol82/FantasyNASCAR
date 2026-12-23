@@ -2,7 +2,8 @@ import "./env";
 import { eq } from "drizzle-orm";
 import { hashPassword } from "better-auth/crypto";
 import { randomUUID } from "node:crypto";
-import { account, db, draftPicks, fullTimeDrivers, leagueMessages, leagues, lineups, races, scoreAdjustments, teams, user } from "@/lib/db";
+import sharp from "sharp";
+import { account, chatPictures, chatReactions, chatVotes, db, draftPicks, fullTimeDrivers, leagueMessages, leagues, lineups, races, scoreAdjustments, teams, user } from "@/lib/db";
 import { shuffle } from "@/lib/game/draft";
 import { SCORING_PRESETS } from "@/lib/game/scoring";
 import { DEFAULT_SETTINGS, type LeagueFormat, type LeagueSettings } from "@/lib/game/settings";
@@ -88,12 +89,37 @@ const offer = (from: number, to: number, note: string | null) => offerTrade(dyna
 await offer(1, 0, "You need help on the short tracks");
 await offer(0, 3, null);
 await db.insert(scoreAdjustments).values({ teamId: teamOf(2), raceId: past.at(-1)!.id, points: -5, reason: "Late to set a lineup three weeks running" });
-const TALK: [number | null, string][] = [
-  [1, "Who else had their best driver wreck on lap 12?"], [2, "Me. Every single week."], [0, "Highlights are up if you can stand to watch: https://www.nascar.com/videos."],
-  [null, `The commissioner changed ${TEAMS[2]}'s score for ${past.at(-1)!.name} by -5. Reason: Late to set a lineup three weeks running`],
-  [2, "Harsh but fair"], [5, "Anyone want to talk trade?\nI have two guys who are great on road courses and no room for them."], [4, "Always"],
+type Said = { by: number | null; body: string; to?: number; poll?: string[]; votes?: [number, number][]; faces?: [number, string][]; picture?: string };
+const TALK: Said[] = [
+  { by: 1, body: "Who else had their best driver wreck on lap 12?", faces: [[2, "😭"], [4, "😂"], [5, "😂"]] },
+  { by: 2, body: "Me. Every single week.", to: 0 },
+  { by: 2, body: "I should start picking whoever I like least" },
+  { by: 0, body: "Highlights are up if you can stand to watch: https://www.nascar.com/videos." },
+  { by: null, body: `The commissioner changed ${TEAMS[2]}'s score for ${past.at(-1)!.name} by -5. Reason: Late to set a lineup three weeks running`, faces: [[1, "👏"]] },
+  { by: 2, body: "Harsh but fair", to: 4 },
+  { by: 5, body: "Anyone want to talk trade?\nI have two guys who are great on road courses and no room for them." },
+  { by: 4, body: "My view last Sunday", picture: "#14408c", faces: [[0, "🔥"], [3, "🔥"], [1, "👀"]] },
+  { by: 3, body: "Where are we watching the next one?", poll: ["My garage", "The usual place", "At the track"], votes: [[0, 1], [1, 2], [4, 2], [5, 0]] },
+  { by: 1, body: `<@${teamOf(0)}> you still owe me an answer on that trade` },
+  { by: 4, body: "🍻" },
 ];
-await db.insert(leagueMessages).values(TALK.map(([i, body], n) => ({ leagueId: dynasty.league.id, teamId: i == null ? null : teamOf(i), news: i == null, body, createdAt: new Date(Date.now() - (TALK.length - n) * 47 * 60_000) })));
+const said: number[] = [];
+for (const [n, line] of TALK.entries()) {
+  const [{ id }] = await db.insert(leagueMessages).values({
+    leagueId: dynasty.league.id, teamId: line.by == null ? null : teamOf(line.by), news: line.by == null, body: line.body, replyTo: line.to == null ? null : said[line.to], poll: line.poll,
+    createdAt: new Date(Date.now() - (TALK.length - n) * (n > 6 ? 9 : 160) * 60_000),
+  }).returning({ id: leagueMessages.id }) as [{ id: number }];
+  said.push(id);
+  for (const [i, emoji] of line.faces ?? []) await db.insert(chatReactions).values({ messageId: id, teamId: teamOf(i), emoji });
+  for (const [i, choice] of line.votes ?? []) await db.insert(chatVotes).values({ messageId: id, teamId: teamOf(i), choice });
+  if (line.picture) {
+    const track = Buffer.from(`<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="800"><rect width="1200" height="800" fill="${line.picture}"/><ellipse cx="600" cy="420" rx="480" ry="250" fill="none" stroke="#fff" stroke-width="90" opacity=".85"/><rect x="560" y="625" width="80" height="90" fill="#ffd23f"/></svg>`);
+    const image = await sharp(track).webp().toBuffer();
+    await db.insert(chatPictures).values({ leagueId: dynasty.league.id, teamId: teamOf(line.by!), messageId: id, image, bytes: image.length, width: 1200, height: 800 });
+  }
+}
+// Everyone else has read most of it.
+for (const [i, upTo] of [[1, 9], [2, 8], [3, 8], [4, 10], [5, 6]] as const) await db.update(teams).set({ chatSeen: said[upTo]! }).where(eq(teams.id, teamOf(i)));
 
 await build("Thursday Night Draft", "weekly_draft", "nascar", false);
 

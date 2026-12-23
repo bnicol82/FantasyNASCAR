@@ -2,18 +2,22 @@
 
 import { and, eq, sql } from "drizzle-orm";
 import { refresh } from "next/cache";
+import { after } from "next/server";
 import { unstable_rethrow } from "next/navigation";
 import { z } from "zod";
 import { requireUser } from "@/lib/auth";
 import { db, draftQueues, drafts, leagues, teams } from "@/lib/db";
+import { CHAT_ALERTS, MAX_PICTURES, MESSAGE_LIMIT, POLL, REACTIONS, type ChatAlerts } from "@/lib/chat";
+import { isKlipyUrl, MEDIA_KINDS } from "@/lib/klipy";
 import { REPLACE_REASONS, type ReplaceReason } from "@/lib/game/full-time";
 import { scoringSchema } from "@/lib/game/scoring";
 import { FORMATS, fitSettings, isOpenPool, rosterSize, settingsSchema, type LeagueFormat } from "@/lib/game/settings";
 import { commissionerDraftAction, makePick } from "@/lib/services/drafts";
 import { addFullTime, dropFullTime, fitFullTimeSlots, replaceFullTime } from "@/lib/services/full-time";
 import { createLeague, GameError, joinLeague, requireMember, rulesLocked } from "@/lib/services/leagues";
-import { deleteMessage, MESSAGE_LIMIT, sendMessage } from "@/lib/services/chat";
+import { alertChat, deleteMessage, editMessage, react, sendMessage, setChatAlerts, vote } from "@/lib/services/chat";
 import { adjustScore, fixLineup, undoAdjustment } from "@/lib/services/commissioner";
+import { shareKlipy } from "@/lib/services/klipy";
 import { saveLineup, swapDuringRace } from "@/lib/services/lineups";
 import { addDrop, answerTrade, cancelBid, cancelTrade, offerTrade, placeBid, reviewTrade } from "@/lib/services/moves";
 import { saveOdds } from "@/lib/services/odds";
@@ -306,16 +310,62 @@ export async function undoAdjustmentAction(leagueId: string, id: string): Promis
 
 /* ---------- chat ---------- */
 
-const message = z.string().trim().min(1, "Write something first.").max(MESSAGE_LIMIT, `Messages can be up to ${MESSAGE_LIMIT.toLocaleString("en-US")} characters.`);
+const messageId = z.number().int().positive();
+const words = z.string().trim().max(MESSAGE_LIMIT, `Messages can be up to ${MESSAGE_LIMIT.toLocaleString("en-US")} characters.`);
+const klipyUrl = z.string().max(500).refine(isKlipyUrl, "GIFs come from KLIPY.");
+const side = z.number().int().min(1).max(2000);
+const media = z.object({ kind: z.enum(MEDIA_KINDS), id: z.string().min(1).max(200), url: klipyUrl, preview: klipyUrl, width: side, height: side, title: z.string().max(120) });
+const choice = z.string().trim().min(1, "Fill in every choice.").max(POLL.length, `Choices can be up to ${POLL.length} characters.`);
+const draft = z
+  .object({
+    /** Made up by the browser, so trying again never posts twice. */
+    key: uuid,
+    body: words,
+    replyTo: messageId.nullable(),
+    pictures: z.array(uuid).max(MAX_PICTURES, `A message can have up to ${MAX_PICTURES} pictures.`),
+    media: media.nullable(),
+    /** What was searched for to find it. */
+    search: z.string().max(60).optional(),
+    poll: z.array(choice).min(POLL.min, `A poll needs at least ${POLL.min} choices.`).max(POLL.max, `A poll can have up to ${POLL.max} choices.`).nullable(),
+  })
+  .refine((d) => !d.poll || d.body, "Ask a question for your poll.")
+  .refine((d) => !d.poll || new Set(d.poll.map((c) => c.toLowerCase())).size === d.poll.length, "Two of those choices are the same.")
+  .refine((d) => [d.pictures.length > 0, d.media, d.poll].filter(Boolean).length <= 1, "Send those as separate messages.");
+export type MessageInput = z.input<typeof draft>;
 
-export async function sendMessageAction(leagueId: string, body: string): Promise<Result> {
+export async function sendMessageAction(leagueId: string, input: MessageInput): Promise<Result<number>> {
+  const { user, league, team } = await requireMember(uuid.parse(leagueId));
+  return quietly(async () => {
+    const { search, ...message } = draft.parse(input);
+    const id = await sendMessage(league, team.id, message);
+    after(() => Promise.all([alertChat(league, id), message.media && shareKlipy(user.id, message.media, search)]));
+    return id;
+  });
+}
+
+export async function editMessageAction(leagueId: string, id: number, body: string): Promise<Result> {
   const { league, team } = await requireMember(uuid.parse(leagueId));
-  return quietly(async () => sendMessage(league, team.id, message.parse(body)));
+  return quietly(async () => editMessage(league, team.id, messageId.parse(id), words.parse(body)));
 }
 
 export async function deleteMessageAction(leagueId: string, id: number): Promise<Result> {
   const { league, team, isCommissioner } = await requireMember(uuid.parse(leagueId));
-  return quietly(async () => deleteMessage(league, team.id, isCommissioner, z.number().int().positive().parse(id)));
+  return quietly(async () => deleteMessage(league, team.id, isCommissioner, messageId.parse(id)));
+}
+
+export async function reactAction(leagueId: string, id: number, emoji: string, on: boolean): Promise<Result> {
+  const { league, team } = await requireMember(uuid.parse(leagueId));
+  return quietly(async () => react(league, team.id, messageId.parse(id), z.enum(REACTIONS).parse(emoji), z.boolean().parse(on)));
+}
+
+export async function voteAction(leagueId: string, id: number, choice: number | null): Promise<Result> {
+  const { league, team } = await requireMember(uuid.parse(leagueId));
+  return quietly(async () => vote(league, team.id, messageId.parse(id), z.number().int().min(0).nullable().parse(choice)));
+}
+
+export async function chatAlertsAction(leagueId: string, alerts: ChatAlerts): Promise<Result> {
+  const { team } = await requireMember(uuid.parse(leagueId));
+  return quietly(async () => void (await setChatAlerts(team.id, z.enum(CHAT_ALERTS).parse(alerts))));
 }
 
 /* ---------- reminders on this device ---------- */

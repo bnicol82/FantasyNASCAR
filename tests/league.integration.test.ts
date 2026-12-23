@@ -2,6 +2,7 @@ import { and, eq, sql } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/node-postgres";
 import { migrate } from "drizzle-orm/node-postgres/migrator";
 import { Client } from "pg";
+import sharp from "sharp";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { createSim } from "../scripts/sim/feed";
 
@@ -622,8 +623,8 @@ describe.skipIf(!url)("leagues, end to end", () => {
     const [ann, ben] = [team("ann"), team("ben")];
     const read = async () => (await m.getMessages(l.id, 50)).messages;
     const unread = async (id: string) => m.countUnread((await m.getTeams(l.id)).find((t) => t.id === id)!);
-    await m.sendMessage(l, ann, "Good luck");
-    await m.sendMessage(l, ben, "You'll need it");
+    await m.sendMessage(l, ann, { body: "Good luck" });
+    await m.sendMessage(l, ben, { body: "You'll need it" });
     expect((await read()).map((x) => x.body)).toEqual(["Good luck", "You'll need it"]);
     expect([await unread(ann), await unread(ben)]).toEqual([1, 0]);
     await m.postNews(m.db, l.id, "Something happened.");
@@ -642,13 +643,131 @@ describe.skipIf(!url)("leagues, end to end", () => {
     await m.deleteMessage(l, ann, false, first);
     expect((await read()).map((x) => x.id)).toEqual([announced]);
 
-    const burst = await Promise.allSettled(Array.from({ length: 14 }, (_, i) => m.sendMessage(l, team("cat"), String(i))));
+    const burst = await Promise.allSettled(Array.from({ length: 14 }, (_, i) => m.sendMessage(l, team("cat"), { body: String(i) })));
     expect(burst.filter((r) => r.status === "fulfilled")).toHaveLength(10);
     // What was said before someone joined isn't new to them, and messages outlive the team that wrote them.
     await m.db.update(m.teams).set({ createdAt: new Date() }).where(eq(m.teams.id, ben));
     expect(await unread(ben)).toBe(0);
     await m.db.delete(m.teams).where(eq(m.teams.id, team("cat")));
     expect((await read()).filter((x) => !x.news).every((x) => x.teamId === null)).toBe(true);
+  });
+
+  it("adds pictures, GIFs, replies, reactions, polls and edits to the chat", async () => {
+    const { l, team } = await league("weekly_starts");
+    const other = await league("weekly_starts", () => {}, ["ben", "cat"]);
+    const [ann, ben, cat] = [team("ann"), team("ben"), team("cat")];
+    const read = async () => (await m.getMessages(l.id, 50)).messages;
+    const photo = await sharp({ create: { width: 3000, height: 1500, channels: 3, background: "#b3123a" } }).withExif({ IFD3: { GPSLatitude: "35/1 21/1 0/1" } }).jpeg().toBuffer();
+    expect((await sharp(photo).metadata()).exif).toBeDefined();
+
+    // Pictures are shrunk, lose where they were taken, and stay private until they're sent.
+    const [one, two] = [await m.savePicture(l, ann, photo), await m.savePicture(l, ann, photo)];
+    expect(one).toMatchObject({ width: 1600, height: 800 });
+    const stored = (await m.getPicture(l, ann, one.id))!;
+    expect(await sharp(stored).metadata()).toMatchObject({ format: "webp", width: 1600 });
+    expect((await sharp(stored).metadata()).exif).toBeUndefined();
+    expect(await m.getPicture(l, ben, one.id)).toBeNull();
+    await expect(m.savePicture(l, ann, Buffer.from("<svg onload='alert(1)'/>"))).rejects.toThrow(/couldn't read that picture/);
+    await expect(m.sendMessage(l, ben, { body: "Mine now", pictures: [one.id] })).rejects.toThrow(/Add it again/);
+    await expect(m.sendMessage(l, ann, { body: "" })).rejects.toThrow(/Write something/);
+    const key = crypto.randomUUID();
+    const [first, again] = [await m.sendMessage(l, ann, { key, body: "", pictures: [two.id, one.id] }), await m.sendMessage(l, ann, { key, body: "", pictures: [two.id, one.id] })];
+    expect(again).toBe(first);
+    expect(await read()).toMatchObject([{ id: first, body: "", key, pictures: [{ id: two.id }, { id: one.id, width: 1600, height: 800 }] }]);
+    expect(await m.getPicture(l, ben, one.id)).not.toBeNull();
+    expect(await m.getPicture(other.l, other.team("ben"), one.id)).toBeNull();
+
+    // Replies carry what they answer, even after it changes or goes.
+    const media = { kind: "gif" as const, id: "x", url: "https://static.klipy.com/x.webp", preview: "https://static.klipy.com/x.webp", width: 200, height: 100, title: "Burnout" };
+    const reply = await m.sendMessage(l, ben, { body: "@ANN racing nice one", replyTo: first, media });
+    expect((await read())[1]).toMatchObject({ body: `<@${ann}> nice one`, media, reply: { id: first, teamId: ann, kind: "2 pictures" } });
+    const elsewhere = await m.sendMessage(other.l, other.team("ben"), { body: "Hello", replyTo: first });
+    expect((await m.getMessages(other.l.id, 5)).messages).toMatchObject([{ id: elsewhere, reply: null }]);
+
+    // Only its writer can edit a message, and it can't be emptied unless something else is left.
+    await m.editMessage(l, ben, reply, "Nice one, @cat racing");
+    expect((await read())[1]).toMatchObject({ body: `Nice one, <@${cat}>`, edited: true });
+    await expect(m.editMessage(l, ann, reply, "I love ann")).rejects.toThrow(/can't be changed/);
+    await expect(m.editMessage(other.l, other.team("ben"), reply, "x")).rejects.toThrow(/can't be changed/);
+    await m.editMessage(l, ben, reply, "");
+    const words = await m.sendMessage(l, cat, { body: "Just words" });
+    await expect(m.editMessage(l, cat, words, "")).rejects.toThrow(/delete the message instead/);
+
+    // Reactions, once each per team.
+    await m.react(l, ben, first, "🔥", true);
+    await m.react(l, ben, first, "🔥", true);
+    await m.react(l, cat, first, "🔥", true);
+    await m.react(l, cat, first, "😂", true);
+    expect((await read())[0]!.reactions).toEqual([{ emoji: "🔥", teams: [ben, cat] }, { emoji: "😂", teams: [cat] }]);
+    await m.react(l, ben, first, "🔥", false);
+    expect((await read())[0]!.reactions[0]).toEqual({ emoji: "🔥", teams: [cat] });
+    await expect(m.react(other.l, other.team("ben"), first, "🔥", true)).rejects.toThrow(/was deleted/);
+    for (const emoji of ["👍", "❤️", "😮"] as const) await m.react(l, cat, first, emoji, true);
+    await expect(m.react(l, cat, first, "😢", true)).rejects.toThrow(/up to 5/);
+
+    // One vote each, which can change or be taken back.
+    const poll = await m.sendMessage(l, ann, { body: "Move the draft?", poll: ["Yes", "No"] });
+    await m.vote(l, ben, poll, 0);
+    await m.vote(l, ben, poll, 1);
+    await m.vote(l, cat, poll, 1);
+    await m.vote(l, cat, poll, null);
+    expect((await read()).at(-1)!.poll).toEqual({ choices: ["Yes", "No"], votes: [{ teamId: ben, choice: 1 }] });
+    await expect(m.vote(l, cat, poll, 2)).rejects.toThrow(/isn't one of the choices/);
+    await expect(m.vote(l, cat, words, 0)).rejects.toThrow(/poll was deleted/);
+    await expect(m.vote(other.l, other.team("ben"), poll, 0)).rejects.toThrow(/poll was deleted/);
+    await expect(m.editMessage(l, ann, poll, "Cancel the draft?")).rejects.toThrow(/can't be changed/);
+
+    // Deleting takes the pictures along, and says so where it was answered.
+    await m.deleteMessage(l, ann, false, first);
+    expect(await m.db.$count(m.chatPictures, eq(m.chatPictures.leagueId, l.id))).toBe(0);
+    expect((await read())[0]!.reply).toEqual({ id: first, gone: true });
+
+    // Never sent, so it goes within a day or so.
+    const forgotten = await m.savePicture(l, cat, photo);
+    await m.sweepPictures();
+    expect(await m.getPicture(l, cat, forgotten.id)).not.toBeNull();
+    await m.db.update(m.chatPictures).set({ createdAt: new Date(Date.now() - 25 * 3600_000) }).where(eq(m.chatPictures.id, forgotten.id));
+    await m.sweepPictures();
+    expect(await m.getPicture(l, cat, forgotten.id)).toBeNull();
+  });
+
+  it("shows who has read what and who's typing", async () => {
+    const { l, team } = await league("weekly_starts");
+    const [ann, ben, cat] = [team("ann"), team("ben"), team("cat")];
+    const id = await m.sendMessage(l, ann, { body: "Hi" });
+    await m.setTyping(ben);
+    expect(await m.getChat(l.id, 50)).toMatchObject({ seen: { [ann]: id, [ben]: 0, [cat]: 0 }, typing: [ben] });
+    const answer = await m.sendMessage(l, ben, { body: "Hello" });
+    await m.markSeen(cat, id);
+    expect(await m.getChat(l.id, 50)).toMatchObject({ seen: { [ann]: id, [ben]: answer, [cat]: id }, typing: [] });
+    await m.db.update(m.teams).set({ typingAt: new Date(Date.now() - 10_000) }).where(eq(m.teams.id, cat));
+    expect((await m.getChat(l.id, 50)).typing).toEqual([]);
+  });
+
+  it("sends chat notifications to whoever asked for them", async () => {
+    const { l, team } = await league("weekly_starts");
+    const [ann, ben, cat] = [team("ann"), team("ben"), team("cat")];
+    await m.db.delete(m.pushSubscriptions);
+    for (const u of users) await m.subscribe(u, { endpoint: `https://fcm.googleapis.com/fcm/send/${u}`, keys: { p256dh: "key", auth: "auth" } });
+    const heard = async (from: string, draft: Parameters<typeof m.sendMessage>[2]) => {
+      phones.got = [];
+      const id = await m.sendMessage(l, from, draft);
+      await m.alertChat(l, id);
+      return { id, got: phones.got.map((g) => `${g.endpoint.split("/").at(-1)}: ${g.title}. ${g.body}`).sort() };
+    };
+    const hello = await heard(ann, { body: "Morning" });
+    expect(hello.got).toEqual([]);
+    expect((await heard(ann, { body: "@ben racing you up?" })).got).toEqual(["ben: ann racing in weekly_starts league. @ben racing you up?"]);
+    expect((await heard(ben, { body: "Yes", replyTo: hello.id })).got).toEqual(["ann: ben racing in weekly_starts league. Yes"]);
+    expect((await heard(cat, { body: "@everyone draft tonight" })).got).toHaveLength(2);
+    // Mentioning or answering yourself isn't news to you.
+    expect((await heard(ann, { body: "@ann racing", replyTo: hello.id })).got).toEqual([]);
+    await m.setChatAlerts(ben, "off");
+    await m.setChatAlerts(cat, "all");
+    expect((await heard(ann, { body: "@everyone hi" })).got).toEqual(["cat: ann racing in weekly_starts league. @everyone hi"]);
+    expect((await heard(ben, { body: "Vote", poll: ["A", "B"] })).got).toEqual(["cat: ben racing in weekly_starts league. Vote"]);
+    expect((await heard(ann, { body: "x".repeat(500) })).got[0]!.length).toBeLessThan(240);
+    await m.db.delete(m.pushSubscriptions);
   });
 
   it("trades drivers between teams, with the commissioner's approval", async () => {

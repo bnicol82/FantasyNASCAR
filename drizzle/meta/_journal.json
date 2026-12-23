@@ -64,6 +64,13 @@
       "when": 1798058012546,
       "tag": "0008_league_tools",
       "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "7",
+      "when": 1798064573933,
+      "tag": "0009_chat_extras",
+      "breakpoints": true
     }
   ]
 }

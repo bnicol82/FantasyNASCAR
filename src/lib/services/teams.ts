@@ -1,24 +1,28 @@
 import { createHash } from "node:crypto";
 import { and, eq } from "drizzle-orm";
-import sharp from "sharp";
+import sharp, { type Sharp } from "sharp";
 import { db, teamLogos, teams } from "@/lib/db";
 import { iconLogo, type TeamIcon } from "@/lib/team-logo";
 import { GameError } from "./leagues";
 
 export const LOGO_SIZE = 256;
 
-/** Redraws an upload as a small square WebP, which also drops anything hidden in the file. */
-export async function processLogo(upload: Buffer): Promise<Buffer> {
+/** Draws an upload again as a new picture, which drops anything hidden in the file, like where a photo was taken. */
+export async function redraw(upload: Buffer, draw: (picture: Sharp) => Sharp) {
   try {
-    const image = sharp(upload, { limitInputPixels: 25_000_000 });
-    const { format } = await image.metadata();
+    const picture = sharp(upload, { limitInputPixels: 25_000_000 });
+    const { format } = await picture.metadata();
     // The browser sends one of these. SVG in particular can carry scripts, so it's never read here.
     if (!["png", "jpeg", "webp"].includes(format ?? "")) throw new Error(`Unexpected format ${format}`);
-    return await image.rotate().resize(LOGO_SIZE, LOGO_SIZE, { fit: "contain", background: { r: 0, g: 0, b: 0, alpha: 0 } }).webp({ quality: 88 }).toBuffer();
+    return await draw(picture.rotate()).toBuffer({ resolveWithObject: true });
   } catch {
     throw new GameError("We couldn't read that picture. Try a PNG or JPEG.");
   }
 }
+
+/** A small square WebP. */
+export const processLogo = async (upload: Buffer): Promise<Buffer> =>
+  (await redraw(upload, (picture) => picture.resize(LOGO_SIZE, LOGO_SIZE, { fit: "contain", background: { r: 0, g: 0, b: 0, alpha: 0 } }).webp({ quality: 88 }))).data;
 
 export type LogoChange = { kind: "icon"; icon: TeamIcon; color: number } | { kind: "picture"; upload: Buffer } | { kind: "initials" };
 

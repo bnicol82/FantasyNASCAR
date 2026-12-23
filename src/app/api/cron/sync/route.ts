@@ -1,5 +1,6 @@
 import { timingSafeEqual } from "node:crypto";
 import { refreshAll } from "@/lib/nascar/sync";
+import { sweepPictures } from "@/lib/services/chat";
 import { settleAllLeagues } from "@/lib/services/lineups";
 import { sendReminders } from "@/lib/services/reminders";
 import { claim } from "@/lib/sync-state";
@@ -25,5 +26,6 @@ export async function GET(request: Request) {
   const sync = await refreshAll({ budgetMs: 30_000, force }).catch((e) => void console.error("[sync]", e));
   const settled = await settleAllLeagues();
   const reminders = await sendReminders();
+  await sweepPictures();
   return Response.json({ ...sync, ...settled, ...reminders });
 }

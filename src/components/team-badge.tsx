@@ -10,7 +10,7 @@ export const ICONS: Record<TeamIcon, LucideIcon> = {
   anchor: Anchor, mountain: Mountain, snowflake: Snowflake, dog: Dog, cat: Cat, bird: Bird, rabbit: Rabbit, fish: Fish, turtle: Turtle,
 };
 
-const SIZES = { sm: "size-7 rounded-[5px] text-base", md: "size-10 rounded-md text-xl", lg: "size-24 rounded-lg text-5xl" };
+const SIZES = { xs: "size-4 rounded-[3px] text-[0.625rem]", sm: "size-7 rounded-[5px] text-base", md: "size-10 rounded-md text-xl", lg: "size-24 rounded-lg text-5xl" };
 
 export type BadgeTeam = { id: string; name: string; logo: string | null };
 

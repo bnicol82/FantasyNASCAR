@@ -6,8 +6,8 @@ import { testPushAction } from "@/app/actions";
 import { checkPush, turnOffPush, turnOnPush, type PushState } from "@/lib/push-client";
 
 const TEXT: Record<PushState, string> = {
-  off: "Get a notification on this device if your lineup isn't ready, a day before it locks and again in the last few hours. You'll hear about trade offers too.",
-  on: "This device will let you know if a lineup isn't ready before it locks, or when someone offers you a trade.",
+  off: "Get a notification on this device if your lineup isn't ready, a day before it locks and again in the last few hours. You'll hear about trade offers and chat mentions too.",
+  on: "This device will let you know if a lineup isn't ready before it locks, or when someone offers you a trade or mentions you in a chat.",
   blocked: "Notifications are blocked for this site. Allow them in your browser's or phone's settings, then reload this page.",
   install: "On iPhone and iPad, reminders work once the app is on your Home Screen. Tap Share, then Add to Home Screen, and open it from there.",
   unsupported: "This browser can't show notifications. Open the site in Chrome, Edge, Firefox or Safari to get them.",

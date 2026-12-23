@@ -2,7 +2,7 @@ import type { Metadata } from "next";
 import { Pencil } from "lucide-react";
 import Link from "next/link";
 import type { ReactNode } from "react";
-import { ChatLink } from "@/components/chat";
+import { ChatLink } from "@/components/chat/chat-link";
 import { LeagueTabs } from "@/components/league-tabs";
 import { TeamBadge } from "@/components/team-badge";
 import { describeLeague, isOpenPool } from "@/lib/game/settings";

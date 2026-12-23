@@ -45,7 +45,7 @@ export default async function RootLayout({ children }: { children: ReactNode }) 
           <a href="#main" className="btn btn-primary absolute left-2 top-2 z-50 -translate-y-20 focus:translate-y-0">Skip to content</a>
           <Header user={user && { name: user.name, email: user.email }} />
           <main id="main" className="flex-1">{configured ? children : <SetupSteps />}</main>
-          <footer className="mx-auto w-full max-w-6xl px-4 py-8 text-sm text-muted">
+          <footer className="[body:has([data-fills-screen])_&]:max-sm:hidden mx-auto w-full max-w-6xl px-4 py-8 text-sm text-muted">
             <p>
               {health?.updatedAt ? <>Race data from NASCAR, checked <LocalTime at={health.updatedAt.toISOString()} />. </> : null}
               {health?.error ? <span className="text-stop">The NASCAR feed isn&apos;t responding right now, so some data may be out of date. </span> : null}

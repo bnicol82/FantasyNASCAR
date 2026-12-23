@@ -23,11 +23,11 @@ Private fantasy leagues for NASCAR's Cup, O'Reilly and Truck series, with live s
 
 **Full-time drivers** (optional, weekly starts): each team names a few drivers who can start every race. A pick locks when its first race starts, and after that only the commissioner can replace the driver, for an injury or a disqualification.
 
-**League chat** has a badge for new messages. The app also posts trades, pickups and anything the commissioner changes there.
+**League chat** has pictures, reactions, replies, polls, @mentions and editing, and shows who has read what and who's typing. With a free [KLIPY](https://partner.klipy.com) key it also has GIFs, memes, clips and stickers. There's a badge for new messages, and each person picks what they get notified about: mentions and replies, everything or nothing. The app also posts trades, pickups and anything the commissioner changes there.
 
 **Commissioner fixes**: once a race has locked, the commissioner can correct a team's lineup or add and take away points, always with a reason the league can see.
 
-**Reminders**: a phone or browser notification if your lineup isn't ready, a day before it locks and again in the last three hours. They cover trade offers too. Each person turns them on from the home page. On iPhone the app has to be on the Home Screen first.
+**Reminders**: a phone or browser notification if your lineup isn't ready, a day before it locks and again in the last three hours. They cover trade offers and chat mentions too. Each person turns them on from the home page. On iPhone the app has to be on the Home Screen first.
 
 **Teams** have a name, a logo (a picture, an icon or initials) and a catchphrase.
 
@@ -51,6 +51,7 @@ If you skip a step, the site shows what's missing.
 | `DATABASE_URL` | Yes | Postgres connection string |
 | `BETTER_AUTH_SECRET` | Yes | Signs login sessions and seals upcoming lineups, bids and the notification key. If you change it, everyone signs in again, re-enters any lineup for a race that hasn't started, places waiting bids again and turns reminders back on |
 | `CRON_SECRET` | Recommended | Lets the hourly job in `vercel.json` run. Without it, reminders and bids wait for someone to open the site |
+| `KLIPY_API_KEY` | No | Adds GIFs, memes, clips and stickers to the chat. Make a key at [partner.klipy.com](https://partner.klipy.com). Searches go through the server, and KLIPY gets a scrambled id instead of who's asking |
 | `BETTER_AUTH_URL` | Custom domains | The site's full address |
 | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | No | Turns on "Continue with Google" |
 
@@ -95,7 +96,8 @@ Tests that play whole leagues need a throwaway database, which they **erase**: `
 - **Upcoming lineups are secret.** Pages and the API only ever return your own until the race starts, even in leagues that lock at qualifying, and the database stores them encrypted (`src/lib/seal.ts`) until then. If a race is postponed after its lineups were shown, they stay locked. The commissioner can't see or fix a lineup before then either. Bids are sealed the same way until they're opened, and trade offers are only shown to the two teams.
 - **Matchups** are a round robin worked out from who's in the league (`src/lib/game/matchups.ts`), and saved per race when lineups lock so late arrivals can't change past results. With an odd number of teams, the one left over faces the average score of the others.
 - **Chops** follow from the results (`src/lib/game/chopped.ts`) for a day after the race, or until the next one starts. Then they're written to the league for good, so a later penalty can't bring a team back.
-- **Refreshing**: there's no always-on worker. Page views refresh stale data in the background, open race pages poll every 12 seconds, and an hourly job covers the rest: it sends reminders, opens bids, and once a day reads everything from NASCAR again. It uses [Vercel Schedules](https://vercel.com/docs/schedules), which the free plan includes.
+- **Refreshing**: there's no always-on worker. Page views refresh stale data in the background, open race pages poll every 12 seconds, and an hourly job covers the rest: it sends reminders, opens bids, clears out pictures that were added to a message but never sent, and once a day reads everything from NASCAR again. It uses [Vercel Schedules](https://vercel.com/docs/schedules), which the free plan includes.
+- **Chat pictures**: the browser shrinks a photo before sending it, then the server redraws it, which drops hidden details like where it was taken. Pictures are kept in the database, up to 300 MB in all, and only a league's own managers can open them.
 - **Bids** are opened by the first visit or hourly run after their time (`src/lib/game/waivers.ts` works out when). If the usual day is less than 24 hours before the next lock, they're opened earlier.
 - **Notifications** use the standard Web Push service built into browsers, with keys the app makes for itself (`src/lib/services/push.ts`). There's nothing to sign up for.
 - **Garage lock**: every swap asks NASCAR for the current lap first. If the feed can't confirm that stage 3 hasn't started, the swap is refused.

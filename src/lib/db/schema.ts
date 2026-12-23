@@ -2,12 +2,14 @@ import {
   bigint, boolean, customType, doublePrecision, index, integer, jsonb, pgEnum, pgTable, primaryKey, text, timestamp, unique, uniqueIndex, uuid,
 } from "drizzle-orm/pg-core";
 import { sql } from "drizzle-orm";
+import type { ChatAlerts } from "@/lib/chat";
 import type { Chop } from "@/lib/game/chopped";
 import type { ReplaceReason } from "@/lib/game/full-time";
 import type { Pairing } from "@/lib/game/matchups";
 import type { LeagueSettings } from "@/lib/game/settings";
 import type { Scoring } from "@/lib/game/scoring";
 import type { Bid, BidOutcome } from "@/lib/game/waivers";
+import type { Media } from "@/lib/klipy";
 import { openBid, openIds, sealBid, sealIds } from "@/lib/seal";
 
 const ts = (name: string) => timestamp(name, { withTimezone: true });
@@ -229,6 +231,10 @@ export const teams = pgTable(
     logo: text("logo"),
     /** The last chat message this manager has seen. */
     chatSeen: integer("chat_seen").notNull().default(0),
+    /** Which chat messages this manager gets a notification for. */
+    chatAlerts: text("chat_alerts").$type<ChatAlerts>().notNull().default("mentions"),
+    /** When they last pressed a key in the chat. */
+    typingAt: ts("typing_at"),
     createdAt: createdAt(),
   },
   (t) => [uniqueIndex("teams_league_user_idx").on(t.leagueId, t.userId), index("teams_user_idx").on(t.userId)],
@@ -440,10 +446,59 @@ export const leagueMessages = pgTable(
     teamId: uuid("team_id").references(() => teams.id, { onDelete: "set null" }),
     /** The app reporting a trade, a pickup or something the commissioner did. Nobody can delete these. */
     news: boolean("news").notNull().default(false),
+    /** Mentions are kept as <@team id>, so they follow a team that changes its name. Can be empty when there's something else to show. */
     body: text("body").notNull(),
+    /** Made up by the sender's browser, so trying again after a lost connection never posts twice. */
+    key: uuid("key").unique(),
+    /** The message this answers. It may have been deleted since. */
+    replyTo: integer("reply_to"),
+    media: jsonb("media").$type<Media>(),
+    /** The choices. The question is the message itself. */
+    poll: jsonb("poll").$type<string[]>(),
+    editedAt: ts("edited_at"),
     createdAt: createdAt(),
   },
   (t) => [index("league_messages_league_idx").on(t.leagueId, t.id)],
+);
+
+/** Pictures in the chat. They're uploaded first, and join their message when it's sent. */
+export const chatPictures = pgTable(
+  "chat_pictures",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    leagueId: uuid("league_id").notNull().references(() => leagues.id, { onDelete: "cascade" }),
+    teamId: uuid("team_id").references(() => teams.id, { onDelete: "set null" }),
+    messageId: integer("message_id").references(() => leagueMessages.id, { onDelete: "cascade" }),
+    position: integer("position").notNull().default(0),
+    image: bytea("image").notNull(),
+    bytes: integer("bytes").notNull(),
+    width: integer("width").notNull(),
+    height: integer("height").notNull(),
+    createdAt: createdAt(),
+  },
+  (t) => [index("chat_pictures_message_idx").on(t.messageId), index("chat_pictures_team_idx").on(t.teamId, t.createdAt)],
+);
+
+export const chatReactions = pgTable(
+  "chat_reactions",
+  {
+    messageId: integer("message_id").notNull().references(() => leagueMessages.id, { onDelete: "cascade" }),
+    teamId: uuid("team_id").notNull().references(() => teams.id, { onDelete: "cascade" }),
+    emoji: text("emoji").notNull(),
+    createdAt: createdAt(),
+  },
+  (t) => [primaryKey({ columns: [t.messageId, t.teamId, t.emoji] })],
+);
+
+/** One vote for each team, which they can change. */
+export const chatVotes = pgTable(
+  "chat_votes",
+  {
+    messageId: integer("message_id").notNull().references(() => leagueMessages.id, { onDelete: "cascade" }),
+    teamId: uuid("team_id").notNull().references(() => teams.id, { onDelete: "cascade" }),
+    choice: integer("choice").notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.messageId, t.teamId] })],
 );
 
 /* ---------- notifications ---------- */
