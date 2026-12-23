@@ -16,6 +16,7 @@ const display = Sofia_Sans_Extra_Condensed({ subsets: ["latin"], variable: "--fo
 export const metadata: Metadata = {
   title: { default: "Fantasy NASCAR", template: "%s | Fantasy NASCAR" },
   description: "Season drafts, weekly starts and weekly drafts for NASCAR leagues, with live scoring and garage swaps.",
+  appleWebApp: { title: "Fantasy NASCAR", statusBarStyle: "black" },
 };
 export const viewport: Viewport = { themeColor: "#0a0e12" };
 

@@ -1,10 +1,12 @@
 "use client";
 
 import { LogOut, Menu, X } from "lucide-react";
+import Image from "next/image";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useState } from "react";
 import { authClient } from "@/lib/auth-client";
+import logo from "../../public/logo.png";
 import { ThemeToggle } from "./theme";
 
 const LINKS = [
@@ -38,9 +40,7 @@ export function Header({ user }: { user: { name: string; email: string } | null 
   return (
     <header className="on-pit sticky top-0 z-40 bg-pit text-white">
       <div className="mx-auto flex h-14 max-w-6xl items-center gap-4 px-4">
-        <Link href="/" className="display text-[1.7rem] tracking-tight uppercase">
-          Fantasy <span className="text-flag-yellow">NASCAR</span>
-        </Link>
+        <Link href="/" className="shrink-0"><Image src={logo} alt="Fantasy NASCAR" className="h-10 w-auto" preload unoptimized /></Link>
         <nav aria-label="Main" className="hidden sm:flex">{links}</nav>
         <div className="ml-auto flex items-center gap-1">
           <ThemeToggle />
