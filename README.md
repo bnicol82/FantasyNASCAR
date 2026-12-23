@@ -23,7 +23,7 @@ Private fantasy leagues for NASCAR's Cup, O'Reilly and Truck series, with live s
 
 **Full-time drivers** (optional, weekly starts): each team names a few drivers who can start every race. A pick locks when its first race starts, and after that only the commissioner can replace the driver, for an injury or a disqualification.
 
-**League chat** has pictures, reactions, replies, polls, @mentions and editing, and shows who has read what and who's typing. With a free [KLIPY](https://partner.klipy.com) key it also has GIFs, memes, clips and stickers. There's a badge for new messages, and each person picks what they get notified about: mentions and replies, everything or nothing. The app also posts trades, pickups and anything the commissioner changes there.
+**League chat** has pictures, reactions, replies, @mentions and editing, and shows who has read what and who's typing. With a free [KLIPY](https://partner.klipy.com) key it also has GIFs, memes, clips and stickers. There's a badge for new messages, and each person picks what they get notified about: mentions and replies, everything or nothing. The app also posts trades, pickups and anything the commissioner changes there.
 
 **Commissioner fixes**: once a race has locked, the commissioner can correct a team's lineup or add and take away points, always with a reason the league can see.
 

@@ -1,6 +1,6 @@
 import { and, asc, count, desc, eq, gt, gte, inArray, isNotNull, isNull, lt, ne, or, sql, sum } from "drizzle-orm";
 import { encodeMentions, mentions, plainText, whatItIs, type ChatAlerts, type REACTIONS } from "@/lib/chat";
-import { chatPictures, chatReactions, chatVotes, db, leagueMessages, teams, type Conn } from "@/lib/db";
+import { chatPictures, chatReactions, db, leagueMessages, teams, type Conn } from "@/lib/db";
 import type { Media } from "@/lib/klipy";
 import { GameError, type League, type Team } from "./leagues";
 import { notify } from "./push";
@@ -19,11 +19,11 @@ const inLeague = (league: Pick<League, "id">, id: number) => and(eq(leagueMessag
 
 /* ---------- writing ---------- */
 
-export type Draft = { body: string; key?: string; replyTo?: number | null; pictures?: string[]; media?: Media | null; poll?: string[] | null };
+export type Draft = { body: string; key?: string; replyTo?: number | null; pictures?: string[]; media?: Media | null };
 
 /** Returns the new message's id. Sending the same key twice posts it once. */
 export async function sendMessage(league: League, teamId: string, draft: Draft): Promise<number> {
-  const { key, replyTo, pictures = [], media = null, poll = null } = draft;
+  const { key, replyTo, pictures = [], media = null } = draft;
   if (!draft.body && !pictures.length && !media) throw new GameError("Write something first.");
   const names = await db.select({ id: teams.id, name: teams.name }).from(teams).where(eq(teams.leagueId, league.id));
   return db.transaction(async (tx) => {
@@ -37,7 +37,7 @@ export async function sendMessage(league: League, teamId: string, draft: Draft):
     if (recent!.n >= PER_MINUTE) throw new GameError("That's a lot of messages at once. Wait a minute and try again.");
     // Deleted while the answer was being written: the answer still goes out, on its own.
     const [answers] = replyTo ? await tx.select({ id: leagueMessages.id }).from(leagueMessages).where(inLeague(league, replyTo)) : [];
-    const [sent] = await tx.insert(leagueMessages).values({ leagueId: league.id, teamId, key, body: encodeMentions(draft.body, names), replyTo: answers?.id, media, poll }).returning({ id: leagueMessages.id });
+    const [sent] = await tx.insert(leagueMessages).values({ leagueId: league.id, teamId, key, body: encodeMentions(draft.body, names), replyTo: answers?.id, media }).returning({ id: leagueMessages.id });
     for (const [position, id] of pictures.entries()) {
       const added = await tx.update(chatPictures).set({ messageId: sent!.id, position }).where(and(eq(chatPictures.id, id), eq(chatPictures.teamId, teamId), eq(chatPictures.leagueId, league.id), isNull(chatPictures.messageId))).returning({ id: chatPictures.id });
       if (!added.length) throw new GameError("One of those pictures is gone. Add it again.");
@@ -47,10 +47,10 @@ export async function sendMessage(league: League, teamId: string, draft: Draft):
   });
 }
 
-/** Managers can reword their own messages. A poll's question stays as it was when people voted. */
+/** Managers can reword their own messages. */
 export async function editMessage(league: League, teamId: string, id: number, body: string) {
   const names = await db.select({ id: teams.id, name: teams.name }).from(teams).where(eq(teams.leagueId, league.id));
-  const mine = and(inLeague(league, id), eq(leagueMessages.teamId, teamId), eq(leagueMessages.news, false), isNull(leagueMessages.poll));
+  const mine = and(inLeague(league, id), eq(leagueMessages.teamId, teamId), eq(leagueMessages.news, false));
   const hasMore = or(isNotNull(leagueMessages.media), sql`exists (select 1 from ${chatPictures} where ${chatPictures.messageId} = ${leagueMessages.id})`);
   const changed = await db.update(leagueMessages).set({ body: encodeMentions(body, names), editedAt: new Date() }).where(and(mine, body ? undefined : hasMore)).returning({ id: leagueMessages.id });
   if (!changed.length) throw new GameError(body ? "That message can't be changed." : "Write something, or delete the message instead.");
@@ -72,15 +72,6 @@ export async function react(league: League, teamId: string, id: number, emoji: (
   if (!message) throw new GameError("That message was deleted.");
   if (message.mine >= PER_MESSAGE) throw new GameError(`You can add up to ${PER_MESSAGE} reactions to a message.`);
   await db.insert(chatReactions).values({ messageId: id, teamId, emoji }).onConflictDoNothing();
-}
-
-/** Null takes the vote back. */
-export async function vote(league: League, teamId: string, id: number, choice: number | null) {
-  const [message] = await db.select({ poll: leagueMessages.poll }).from(leagueMessages).where(inLeague(league, id));
-  if (!message?.poll) throw new GameError("That poll was deleted.");
-  if (choice === null) return void (await db.delete(chatVotes).where(and(eq(chatVotes.messageId, id), eq(chatVotes.teamId, teamId))));
-  if (!(choice in message.poll)) throw new GameError("That isn't one of the choices.");
-  await db.insert(chatVotes).values({ messageId: id, teamId, choice }).onConflictDoUpdate({ target: [chatVotes.messageId, chatVotes.teamId], set: { choice } });
 }
 
 /* ---------- pictures ---------- */
@@ -121,19 +112,17 @@ export async function getMessages(leagueId: string, show: number) {
   const rows = found.slice(0, show).reverse();
   const ids = rows.map((m) => m.id);
   const quotedIds = [...new Set(rows.flatMap((m) => m.replyTo ?? []))];
-  const [pictures, reactions, votes, quoted] = await Promise.all([
+  const [pictures, reactions, quoted] = await Promise.all([
     db.select({ id: chatPictures.id, messageId: chatPictures.messageId, width: chatPictures.width, height: chatPictures.height }).from(chatPictures).where(inArray(chatPictures.messageId, [...ids, ...quotedIds])).orderBy(asc(chatPictures.position)),
     db.select().from(chatReactions).where(inArray(chatReactions.messageId, ids)).orderBy(asc(chatReactions.createdAt), asc(chatReactions.emoji)),
-    db.select().from(chatVotes).where(inArray(chatVotes.messageId, ids)),
     db.select().from(leagueMessages).where(and(eq(leagueMessages.leagueId, leagueId), inArray(leagueMessages.id, quotedIds))),
   ]);
   const picturesOf = Map.groupBy(pictures, (p) => p.messageId!);
   const reactionsOf = Map.groupBy(reactions, (r) => r.messageId);
-  const votesOf = Map.groupBy(votes, (v) => v.messageId);
   const quotes = new Map(quoted.map((q) => [q.id, q]));
   const quote = (id: number) => {
     const q = quotes.get(id);
-    return q ? { id, teamId: q.teamId, news: q.news, body: q.body.slice(0, 240), kind: whatItIs({ pictures: picturesOf.get(id)?.length ?? 0, media: q.media, poll: !!q.poll }) } : { id, gone: true as const };
+    return q ? { id, teamId: q.teamId, news: q.news, body: q.body.slice(0, 240), kind: whatItIs({ pictures: picturesOf.get(id)?.length ?? 0, media: q.media }) } : { id, gone: true as const };
   };
   return {
     messages: rows.map((m) => ({
@@ -141,7 +130,6 @@ export async function getMessages(leagueId: string, show: number) {
       reply: m.replyTo ? quote(m.replyTo) : null,
       pictures: (picturesOf.get(m.id) ?? []).map(({ id, width, height }) => ({ id, width, height })),
       reactions: [...Map.groupBy(reactionsOf.get(m.id) ?? [], (r) => r.emoji)].map(([emoji, by]) => ({ emoji, teams: by.map((r) => r.teamId) })),
-      poll: m.poll && { choices: m.poll, votes: (votesOf.get(m.id) ?? []).map(({ teamId, choice }) => ({ teamId, choice })) },
     })),
     more: found.length > show,
   };
@@ -198,7 +186,7 @@ export async function alertChat(league: League, id: number): Promise<{ sent: num
   const named = mentions(message.body);
   const wants = (t: (typeof all)[number]) => t.chatAlerts === "all" || (t.chatAlerts === "mentions" && (named.everyone || named.teams.includes(t.id) || answered?.teamId === t.id));
   const nameOf = (teamId: string) => all.find((t) => t.id === teamId)?.name;
-  const text = plainText(message.body, nameOf) || whatItIs({ pictures: pictures!.n, media: message.media, poll: !!message.poll });
+  const text = plainText(message.body, nameOf) || whatItIs({ pictures: pictures!.n, media: message.media });
   return notify(all.filter((t) => t.id !== from.id && wants(t)).map((t) => t.userId), {
     title: `${from.name} in ${league.name}`, body: text.length > 180 ? `${text.slice(0, 179)}…` : text, url: `/leagues/${league.id}/chat`, tag: `chat-${league.id}`,
   });

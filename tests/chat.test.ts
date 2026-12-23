@@ -37,7 +37,7 @@ describe("messages", () => {
     for (const text of ["", "🏁 go", "24", "😂😂😂😂", "#1"]) expect(isJustEmoji(text), text).toBe(false);
   });
   it("describes one without words", () => {
-    expect([{ pictures: 1, media: null, poll: false }, { pictures: 3, media: null, poll: false }, { pictures: 0, media: { kind: "gif" }, poll: false }, { pictures: 0, media: { kind: "clip" }, poll: false }].map(whatItIs)).toEqual(["Picture", "3 pictures", "GIF", "Clip"]);
+    expect([{ pictures: 1, media: null }, { pictures: 3, media: null }, { pictures: 0, media: { kind: "gif" } }, { pictures: 0, media: { kind: "clip" } }].map(whatItIs)).toEqual(["Picture", "3 pictures", "GIF", "Clip"]);
   });
 });
 

@@ -3,7 +3,7 @@
 import { ArrowDown } from "lucide-react";
 import { Fragment, useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import useSWR, { useSWRConfig } from "swr";
-import { deleteMessageAction, editMessageAction, reactAction, sendMessageAction, voteAction, type Result } from "@/app/actions";
+import { deleteMessageAction, editMessageAction, reactAction, sendMessageAction, type Result } from "@/app/actions";
 import { useMounted } from "@/components/time";
 import { encodeMentions, whatItIs, type ChatAlerts } from "@/lib/chat";
 import { getJson } from "@/lib/get-json";
@@ -100,8 +100,6 @@ export function Chat({ leagueId, myTeamId, isCommissioner, teams, initial, seenB
     const reactions = on ? (without.some((r) => r.emoji === emoji) ? without.map((r) => (r.emoji === emoji ? { ...r, teams: [...r.teams, myTeamId] } : r)) : [...without, { emoji, teams: [myTeamId] }]) : without;
     setError(await change(() => reactAction(leagueId, m.id, emoji, on), m.id, (now) => ({ ...now, reactions: reactions.filter((r) => r.teams.length) })));
   };
-  const vote = async (m: ChatMessage, choice: number | null) =>
-    setError(await change(() => voteAction(leagueId, m.id, choice), m.id, (now) => ({ ...now, poll: now.poll && { ...now.poll, votes: [...now.poll.votes.filter((v) => v.teamId !== myTeamId), ...(choice === null ? [] : [{ teamId: myTeamId, choice }])] } })));
   const edit = async (id: number, body: string) => {
     const problem = await change(() => editMessageAction(leagueId, id, body), id, (now) => ({ ...now, body: encodeMentions(body.trim(), Object.values(teams)), edited: true }));
     if (!problem) setContext(null);
@@ -114,7 +112,7 @@ export function Chat({ leagueId, myTeamId, isCommissioner, teams, initial, seenB
   };
   const answer = (m: ChatMessage) => {
     setOpen(null);
-    setContext({ kind: "reply", reply: { id: m.id, teamId: m.teamId, news: m.news, body: m.body, kind: whatItIs({ pictures: m.pictures.length, media: m.media, poll: !!m.poll }) } });
+    setContext({ kind: "reply", reply: { id: m.id, teamId: m.teamId, news: m.news, body: m.body, kind: whatItIs({ pictures: m.pictures.length, media: m.media }) } });
     requestAnimationFrame(() => box.current?.focus());
   };
   const toggle = (id: number, on: boolean) => {
@@ -164,7 +162,7 @@ export function Chat({ leagueId, myTeamId, isCommissioner, teams, initial, seenB
     ...page.messages.map((m) => ({ m })),
     ...waiting.filter((w) => !arrived.has(w.input.key)).map((wait, i) => ({
       wait,
-      m: { id: -1 - i, teamId: myTeamId, news: false, body: encodeMentions(wait.input.body, Object.values(teams)), at: wait.at, key: wait.input.key, edited: false, media: wait.input.media, reply: wait.reply, pictures: wait.pictures, reactions: [], poll: wait.input.poll && { choices: wait.input.poll, votes: [] } } satisfies ChatMessage,
+      m: { id: -1 - i, teamId: myTeamId, news: false, body: encodeMentions(wait.input.body, Object.values(teams)), at: wait.at, key: wait.input.key, edited: false, media: wait.input.media, reply: wait.reply, pictures: wait.pictures, reactions: [] } satisfies ChatMessage,
     })),
   ];
   const line = (text: React.ReactNode, tone: string) => <li className={`mt-4 flex items-center gap-3 text-sm font-semibold ${tone}`}><span className="h-px flex-1 bg-current opacity-30" />{text}<span className="h-px flex-1 bg-current opacity-30" /></li>;
@@ -192,7 +190,7 @@ export function Chat({ leagueId, myTeamId, isCommissioner, teams, initial, seenB
                     <Message
                       message={m} teams={teams} myTeamId={myTeamId} isCommissioner={isCommissioner} leagueId={leagueId} joined={joined} open={open === m.id} lit={lit === m.id} busy={busy}
                       seenHere={(stops.get(m.id) ?? []).filter((id) => id !== m.teamId)} seenBy={others.filter((id) => id !== m.teamId && (page.seen[id] ?? 0) >= m.id)}
-                      setOpen={(on) => toggle(m.id, on)} onReact={(emoji, on) => void react(m, emoji, on)} onVote={(c) => void vote(m, c)} onReply={() => answer(m)} onJump={goTo} onDelete={() => void remove(m.id)}
+                      setOpen={(on) => toggle(m.id, on)} onReact={(emoji, on) => void react(m, emoji, on)} onReply={() => answer(m)} onJump={goTo} onDelete={() => void remove(m.id)}
                       onEdit={() => { setOpen(null); setContext({ kind: "edit", message: m }); requestAnimationFrame(() => box.current?.focus()); }}
                     />
                   )}
@@ -221,7 +219,7 @@ function Unsent({ m, wait, teams, myTeamId, leagueId, joined, onRetry, onDiscard
   return (
     <li>
       <ul inert className={wait.error ? "" : "opacity-60"}>
-        <Message message={m} teams={teams} myTeamId={myTeamId} isCommissioner={false} leagueId={leagueId} joined={joined} open={false} lit={false} busy seenHere={[]} seenBy={[]} setOpen={nothing} onReact={nothing} onVote={nothing} onReply={nothing} onEdit={nothing} onDelete={nothing} onJump={nothing} />
+        <Message message={m} teams={teams} myTeamId={myTeamId} isCommissioner={false} leagueId={leagueId} joined={joined} open={false} lit={false} busy seenHere={[]} seenBy={[]} setOpen={nothing} onReact={nothing} onReply={nothing} onEdit={nothing} onDelete={nothing} onJump={nothing} />
       </ul>
       <div className="mt-1 flex flex-wrap items-center justify-end gap-2 text-sm">
         {wait.error ? <><span role="alert" className="font-semibold text-stop">Not sent. {wait.error}</span><button type="button" className="btn btn-quiet btn-sm" onClick={onRetry}>Try again</button><button type="button" className="btn btn-quiet btn-sm" onClick={onDiscard}>Discard</button></> : <span className="text-muted">Sending…</span>}

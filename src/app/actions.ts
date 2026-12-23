@@ -7,7 +7,7 @@ import { unstable_rethrow } from "next/navigation";
 import { z } from "zod";
 import { requireUser } from "@/lib/auth";
 import { db, draftQueues, drafts, leagues, teams } from "@/lib/db";
-import { CHAT_ALERTS, MAX_PICTURES, MESSAGE_LIMIT, POLL, REACTIONS, type ChatAlerts } from "@/lib/chat";
+import { CHAT_ALERTS, MAX_PICTURES, MESSAGE_LIMIT, REACTIONS, type ChatAlerts } from "@/lib/chat";
 import { isKlipyUrl, MEDIA_KINDS } from "@/lib/klipy";
 import { REPLACE_REASONS, type ReplaceReason } from "@/lib/game/full-time";
 import { scoringSchema } from "@/lib/game/scoring";
@@ -15,7 +15,7 @@ import { FORMATS, fitSettings, isOpenPool, rosterSize, settingsSchema, type Leag
 import { commissionerDraftAction, makePick } from "@/lib/services/drafts";
 import { addFullTime, dropFullTime, fitFullTimeSlots, replaceFullTime } from "@/lib/services/full-time";
 import { createLeague, GameError, joinLeague, requireMember, rulesLocked } from "@/lib/services/leagues";
-import { alertChat, deleteMessage, editMessage, react, sendMessage, setChatAlerts, vote } from "@/lib/services/chat";
+import { alertChat, deleteMessage, editMessage, react, sendMessage, setChatAlerts } from "@/lib/services/chat";
 import { adjustScore, fixLineup, undoAdjustment } from "@/lib/services/commissioner";
 import { shareKlipy } from "@/lib/services/klipy";
 import { saveLineup, swapDuringRace } from "@/lib/services/lineups";
@@ -315,7 +315,6 @@ const words = z.string().trim().max(MESSAGE_LIMIT, `Messages can be up to ${MESS
 const klipyUrl = z.string().max(500).refine(isKlipyUrl, "GIFs come from KLIPY.");
 const side = z.number().int().min(1).max(2000);
 const media = z.object({ kind: z.enum(MEDIA_KINDS), id: z.string().min(1).max(200), url: klipyUrl, preview: klipyUrl, width: side, height: side, title: z.string().max(120) });
-const choice = z.string().trim().min(1, "Fill in every choice.").max(POLL.length, `Choices can be up to ${POLL.length} characters.`);
 const draft = z
   .object({
     /** Made up by the browser, so trying again never posts twice. */
@@ -326,11 +325,8 @@ const draft = z
     media: media.nullable(),
     /** What was searched for to find it. */
     search: z.string().max(60).optional(),
-    poll: z.array(choice).min(POLL.min, `A poll needs at least ${POLL.min} choices.`).max(POLL.max, `A poll can have up to ${POLL.max} choices.`).nullable(),
   })
-  .refine((d) => !d.poll || d.body, "Ask a question for your poll.")
-  .refine((d) => !d.poll || new Set(d.poll.map((c) => c.toLowerCase())).size === d.poll.length, "Two of those choices are the same.")
-  .refine((d) => [d.pictures.length > 0, d.media, d.poll].filter(Boolean).length <= 1, "Send those as separate messages.");
+  .refine((d) => !d.pictures.length || !d.media, "Send those as separate messages.");
 export type MessageInput = z.input<typeof draft>;
 
 export async function sendMessageAction(leagueId: string, input: MessageInput): Promise<Result<number>> {
@@ -356,11 +352,6 @@ export async function deleteMessageAction(leagueId: string, id: number): Promise
 export async function reactAction(leagueId: string, id: number, emoji: string, on: boolean): Promise<Result> {
   const { league, team } = await requireMember(uuid.parse(leagueId));
   return quietly(async () => react(league, team.id, messageId.parse(id), z.enum(REACTIONS).parse(emoji), z.boolean().parse(on)));
-}
-
-export async function voteAction(leagueId: string, id: number, choice: number | null): Promise<Result> {
-  const { league, team } = await requireMember(uuid.parse(leagueId));
-  return quietly(async () => vote(league, team.id, messageId.parse(id), z.number().int().min(0).nullable().parse(choice)));
 }
 
 export async function chatAlertsAction(leagueId: string, alerts: ChatAlerts): Promise<Result> {

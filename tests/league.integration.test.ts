@@ -652,7 +652,7 @@ describe.skipIf(!url)("leagues, end to end", () => {
     expect((await read()).filter((x) => !x.news).every((x) => x.teamId === null)).toBe(true);
   });
 
-  it("adds pictures, GIFs, replies, reactions, polls and edits to the chat", async () => {
+  it("adds pictures, GIFs, replies, reactions and edits to the chat", async () => {
     const { l, team } = await league("weekly_starts");
     const other = await league("weekly_starts", () => {}, ["ben", "cat"]);
     const [ann, ben, cat] = [team("ann"), team("ben"), team("cat")];
@@ -705,18 +705,6 @@ describe.skipIf(!url)("leagues, end to end", () => {
     for (const emoji of ["👍", "❤️", "😮"] as const) await m.react(l, cat, first, emoji, true);
     await expect(m.react(l, cat, first, "😢", true)).rejects.toThrow(/up to 5/);
 
-    // One vote each, which can change or be taken back.
-    const poll = await m.sendMessage(l, ann, { body: "Move the draft?", poll: ["Yes", "No"] });
-    await m.vote(l, ben, poll, 0);
-    await m.vote(l, ben, poll, 1);
-    await m.vote(l, cat, poll, 1);
-    await m.vote(l, cat, poll, null);
-    expect((await read()).at(-1)!.poll).toEqual({ choices: ["Yes", "No"], votes: [{ teamId: ben, choice: 1 }] });
-    await expect(m.vote(l, cat, poll, 2)).rejects.toThrow(/isn't one of the choices/);
-    await expect(m.vote(l, cat, words, 0)).rejects.toThrow(/poll was deleted/);
-    await expect(m.vote(other.l, other.team("ben"), poll, 0)).rejects.toThrow(/poll was deleted/);
-    await expect(m.editMessage(l, ann, poll, "Cancel the draft?")).rejects.toThrow(/can't be changed/);
-
     // Deleting takes the pictures along, and says so where it was answered.
     await m.deleteMessage(l, ann, false, first);
     expect(await m.db.$count(m.chatPictures, eq(m.chatPictures.leagueId, l.id))).toBe(0);
@@ -765,7 +753,7 @@ describe.skipIf(!url)("leagues, end to end", () => {
     await m.setChatAlerts(ben, "off");
     await m.setChatAlerts(cat, "all");
     expect((await heard(ann, { body: "@everyone hi" })).got).toEqual(["cat: ann racing in weekly_starts league. @everyone hi"]);
-    expect((await heard(ben, { body: "Vote", poll: ["A", "B"] })).got).toEqual(["cat: ben racing in weekly_starts league. Vote"]);
+    expect((await heard(ben, { body: "Vote" })).got).toEqual(["cat: ben racing in weekly_starts league. Vote"]);
     expect((await heard(ann, { body: "x".repeat(500) })).got[0]!.length).toBeLessThan(240);
     await m.db.delete(m.pushSubscriptions);
   });

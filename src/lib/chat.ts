@@ -1,7 +1,6 @@
 /** What the chat's server and browser sides agree on. */
 export const MESSAGE_LIMIT = 1000;
 export const MAX_PICTURES = 4;
-export const POLL = { min: 2, max: 6, length: 80 } as const;
 export const CHAT_ALERTS = ["off", "mentions", "all"] as const;
 export type ChatAlerts = (typeof CHAT_ALERTS)[number];
 
@@ -54,8 +53,8 @@ export const typedMention = (beforeCursor: string): string | null => /(?:^|[\s(]
 export const isJustEmoji = (body: string) => /^(?:(?:\p{Extended_Pictographic}(?:\uFE0F|\p{Emoji_Modifier}|\u200D\p{Extended_Pictographic})*|\p{Regional_Indicator}{2})\s*){1,3}$/u.test(body.trim());
 
 /** What a message without words is about, for quotes and notifications. */
-export function whatItIs(m: { pictures: number; media: { kind: string } | null; poll: boolean }): string {
+export function whatItIs(m: { pictures: number; media: { kind: string } | null }): string {
   if (m.pictures) return m.pictures === 1 ? "Picture" : `${m.pictures} pictures`;
-  if (m.media) return m.media.kind === "gif" ? "GIF" : m.media.kind[0]!.toUpperCase() + m.media.kind.slice(1);
-  return m.poll ? "Poll" : "Message";
+  if (!m.media) return "Message";
+  return m.media.kind === "gif" ? "GIF" : m.media.kind[0]!.toUpperCase() + m.media.kind.slice(1);
 }

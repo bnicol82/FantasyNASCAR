@@ -453,7 +453,7 @@ export const leagueMessages = pgTable(
     /** The message this answers. It may have been deleted since. */
     replyTo: integer("reply_to"),
     media: jsonb("media").$type<Media>(),
-    /** The choices. The question is the message itself. */
+    /** The choices, from when the chat had polls. Nothing reads or writes this now, but what people asked is still here. */
     poll: jsonb("poll").$type<string[]>(),
     editedAt: ts("edited_at"),
     createdAt: createdAt(),
@@ -490,7 +490,7 @@ export const chatReactions = pgTable(
   (t) => [primaryKey({ columns: [t.messageId, t.teamId, t.emoji] })],
 );
 
-/** One vote for each team, which they can change. */
+/** Votes from when the chat had polls. Kept like leagueMessages.poll, and not used. */
 export const chatVotes = pgTable(
   "chat_votes",
   {

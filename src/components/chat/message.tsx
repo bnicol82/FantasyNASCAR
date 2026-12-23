@@ -1,6 +1,6 @@
 "use client";
 
-import { Check, Copy, CornerUpLeft, Ellipsis, Flag, Pencil, SmilePlus, Trash2 } from "lucide-react";
+import { Copy, CornerUpLeft, Ellipsis, Flag, Pencil, SmilePlus, Trash2 } from "lucide-react";
 import { useEffect, useRef, useState, type MouseEvent } from "react";
 import { TeamBadge, type BadgeTeam } from "@/components/team-badge";
 import { isJustEmoji, plainText, QUICK_REACTIONS, REACTIONS, splitMentions } from "@/lib/chat";
@@ -28,35 +28,6 @@ export function Words({ body, teams, myTeamId }: { body: string; teams: ChatTeam
   });
 }
 
-function Poll({ poll, question, teams, myTeamId, busy, onVote }: { poll: NonNullable<ChatMessage["poll"]>; question: string; teams: ChatTeams; myTeamId: string; busy: boolean; onVote: (choice: number | null) => void }) {
-  const mine = poll.votes.find((v) => v.teamId === myTeamId)?.choice;
-  const total = poll.votes.length;
-  return (
-    <div className="w-72 max-w-full">
-      <p className="font-semibold wrap-anywhere whitespace-pre-wrap"><Words body={question} teams={teams} myTeamId={myTeamId} /></p>
-      <ul className="mt-2 space-y-1.5">
-        {poll.choices.map((choice, i) => {
-          const votes = poll.votes.filter((v) => v.choice === i);
-          return (
-            <li key={i}>
-              <button type="button" disabled={busy} aria-pressed={mine === i} className={`relative w-full overflow-hidden rounded-md border bg-panel px-3 py-2 text-left ${mine === i ? "border-action" : "border-line hover:border-muted"}`} onClick={() => onVote(mine === i ? null : i)}>
-                <span aria-hidden className="absolute inset-y-0 left-0 bg-action/20 transition-[width]" style={{ width: `${total ? (votes.length / total) * 100 : 0}%` }} />
-                <span className="relative flex items-center gap-2">
-                  <span className="min-w-0 flex-1 wrap-anywhere">{choice}</span>
-                  {mine === i && <Check className="size-4 shrink-0 text-action" aria-label="Your vote" />}
-                  <span className="font-semibold tabular-nums">{votes.length}</span>
-                </span>
-                {votes.length > 0 && <span className="relative mt-1 flex flex-wrap gap-1" title={votes.map((v) => teamName(teams, v.teamId)).join(", ")}>{votes.map((v) => teams[v.teamId] && <TeamBadge key={v.teamId} team={teams[v.teamId]!} size="xs" />)}</span>}
-              </button>
-            </li>
-          );
-        })}
-      </ul>
-      <p className="mt-1.5 text-sm text-muted">{total === 0 ? "No votes yet." : `${total} ${total === 1 ? "vote" : "votes"}.`} Everyone can see who voted for what.</p>
-    </div>
-  );
-}
-
 export type MessageProps = {
   message: ChatMessage;
   teams: ChatTeams;
@@ -75,7 +46,6 @@ export type MessageProps = {
   busy: boolean;
   setOpen: (open: boolean) => void;
   onReact: (emoji: string, on: boolean) => void;
-  onVote: (choice: number | null) => void;
   onReply: () => void;
   onEdit: () => void;
   onDelete: () => void;
@@ -135,7 +105,7 @@ export function Message(p: MessageProps) {
     </li>
   );
 
-  const bare = !m.body && !m.reply && !m.poll;
+  const bare = !m.body && !m.reply;
   const big = !m.media && !m.pictures.length && !m.reply && isJustEmoji(m.body);
   const from = mine ? "you" : teamName(teams, m.teamId);
   return (
@@ -149,8 +119,7 @@ export function Message(p: MessageProps) {
               {m.reply && <Quote reply={m.reply} teams={teams} myTeamId={myTeamId} onJump={p.onJump} />}
               {m.pictures.length > 0 && <div className={m.body ? "mt-1 mb-2" : ""}><Pictures leagueId={p.leagueId} pictures={m.pictures} from={from} /></div>}
               {m.media && <div className={m.body ? "mt-1 mb-2" : ""}><MediaView media={m.media} /></div>}
-              {m.poll ? <Poll poll={m.poll} question={m.body} teams={teams} myTeamId={myTeamId} busy={p.busy} onVote={p.onVote} />
-                : m.body && <p className={big ? "text-5xl leading-tight" : "wrap-anywhere whitespace-pre-wrap"}><Words body={m.body} teams={teams} myTeamId={myTeamId} />{m.edited && <span className="ml-2 text-xs text-muted">Edited</span>}</p>}
+              {m.body && <p className={big ? "text-5xl leading-tight" : "wrap-anywhere whitespace-pre-wrap"}><Words body={m.body} teams={teams} myTeamId={myTeamId} />{m.edited && <span className="ml-2 text-xs text-muted">Edited</span>}</p>}
             </div>
             {buttons}
           </div>
@@ -199,7 +168,7 @@ function Options({ message: m, teams, myTeamId, isCommissioner, mine, seenBy, bu
         <div className="flex flex-wrap gap-2">
           <button type="button" className={action} onClick={onReply}><CornerUpLeft className="size-4" aria-hidden />Reply</button>
           {text && <button type="button" className={action} onClick={() => void navigator.clipboard?.writeText(text).then(() => setCopied(true), () => {})}><Copy className="size-4" aria-hidden />{copied ? "Copied" : "Copy"}</button>}
-          {mine && !m.poll && <button type="button" className={action} onClick={onEdit}><Pencil className="size-4" aria-hidden />Edit</button>}
+          {mine && <button type="button" className={action} onClick={onEdit}><Pencil className="size-4" aria-hidden />Edit</button>}
           {!m.news && (mine || isCommissioner) && <button type="button" className={action} onClick={() => setConfirm(true)}><Trash2 className="size-4" aria-hidden />Delete</button>}
         </div>
       )}
