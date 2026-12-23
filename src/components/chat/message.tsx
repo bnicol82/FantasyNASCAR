@@ -1,6 +1,7 @@
 "use client";
 
-import { Copy, CornerUpLeft, Ellipsis, Flag, Pencil, SmilePlus, Trash2 } from "lucide-react";
+import { Copy, CornerUpLeft, Ellipsis, Flag, MessageCircle, Pencil, SmilePlus, Trash2 } from "lucide-react";
+import Link from "next/link";
 import { useEffect, useRef, useState, type MouseEvent } from "react";
 import { TeamBadge, type BadgeTeam } from "@/components/team-badge";
 import { isJustEmoji, plainText, QUICK_REACTIONS, REACTIONS, splitMentions } from "@/lib/chat";
@@ -33,6 +34,8 @@ export type MessageProps = {
   teams: ChatTeams;
   myTeamId: string;
   isCommissioner: boolean;
+  /** Whether whoever wrote it can be written to privately from here. */
+  canWrite: boolean;
   leagueId: string;
   /** Follows straight on from the same team, so its name isn't repeated. */
   joined: boolean;
@@ -96,7 +99,7 @@ export function Message(p: MessageProps) {
   if (m.news) return (
     <li id={`message-${m.id}`} className="group mt-4">
       <div className="flex gap-1">
-        <div className={`flex min-w-0 flex-1 gap-3 rounded-lg border border-line px-3 py-2 text-sm ${lit}`} onClick={(e) => { if (tapped(e)) setOpen(!open); }}><Flag className="mt-0.5 size-4 shrink-0 text-muted" aria-hidden /><p className="min-w-0 wrap-anywhere">{m.body} <span className="whitespace-nowrap text-muted"><Clock at={m.at} /></span></p></div>
+        <div className={`flex min-w-0 flex-1 gap-3 rounded-lg border border-line px-3 py-2 text-sm ${lit}`} onClick={(e) => { if (tapped(e)) setOpen(!open); }}><Flag className="mt-0.5 size-4 shrink-0 text-muted" aria-hidden /><div className="min-w-0"><p className="wrap-anywhere">{m.body} <span className="whitespace-nowrap text-muted"><Clock at={m.at} /></span></p>{m.pictures.length > 0 && <div className="mt-2 mb-1"><Pictures leagueId={p.leagueId} pictures={m.pictures} from="the league" /></div>}{m.recapWeek && <p className="mt-2 mb-1"><Link href={`/leagues/${p.leagueId}/scoreboard/recap?week=${m.recapWeek}`} className="font-semibold text-action underline underline-offset-4">Read the recap</Link></p>}</div></div>
         {buttons}
       </div>
       {reactions}
@@ -143,7 +146,7 @@ function Quote({ reply, teams, myTeamId, onJump }: { reply: Reply; teams: ChatTe
 }
 
 /** Everything you can do to a message. */
-function Options({ message: m, teams, myTeamId, isCommissioner, mine, seenBy, busy, setOpen, onReact, onReply, onEdit, onDelete }: MessageProps & { mine: boolean }) {
+function Options({ message: m, teams, myTeamId, leagueId, isCommissioner, canWrite, mine, seenBy, busy, setOpen, onReact, onReply, onEdit, onDelete }: MessageProps & { mine: boolean }) {
   const [more, setMore] = useState(false);
   const [confirm, setConfirm] = useState(false);
   const [copied, setCopied] = useState(false);
@@ -168,6 +171,7 @@ function Options({ message: m, teams, myTeamId, isCommissioner, mine, seenBy, bu
         <div className="flex flex-wrap gap-2">
           <button type="button" className={action} onClick={onReply}><CornerUpLeft className="size-4" aria-hidden />Reply</button>
           {text && <button type="button" className={action} onClick={() => void navigator.clipboard?.writeText(text).then(() => setCopied(true), () => {})}><Copy className="size-4" aria-hidden />{copied ? "Copied" : "Copy"}</button>}
+          {canWrite && !mine && m.teamId && teams[m.teamId] && <Link href={`/leagues/${leagueId}/chat/private/${m.teamId}`} className={action}><MessageCircle className="size-4" aria-hidden />Message privately</Link>}
           {mine && <button type="button" className={action} onClick={onEdit}><Pencil className="size-4" aria-hidden />Edit</button>}
           {!m.news && (mine || isCommissioner) && <button type="button" className={action} onClick={() => setConfirm(true)}><Trash2 className="size-4" aria-hidden />Delete</button>}
         </div>

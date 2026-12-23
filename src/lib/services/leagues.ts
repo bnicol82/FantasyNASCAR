@@ -58,7 +58,7 @@ export async function getMyLeagues(userId: string) {
 
 // No 0/O or 1/I/L, so codes survive being read aloud.
 const CODE_ALPHABET = "23456789ABCDEFGHJKMNPQRSTUVWXYZ";
-const inviteCode = () => Array.from({ length: 8 }, () => CODE_ALPHABET[randomInt(CODE_ALPHABET.length)]).join("");
+export const inviteCode = () => Array.from({ length: 8 }, () => CODE_ALPHABET[randomInt(CODE_ALPHABET.length)]).join("");
 
 export type NewLeague = {
   name: string;

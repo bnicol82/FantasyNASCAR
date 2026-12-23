@@ -71,6 +71,13 @@
       "when": 1798064573933,
       "tag": "0009_chat_extras",
       "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "7",
+      "when": 1798066739606,
+      "tag": "0010_recap_trophies_private",
+      "breakpoints": true
     }
   ]
 }

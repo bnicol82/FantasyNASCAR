@@ -110,6 +110,31 @@ export async function computeLeagueScores(league: League) {
   return { races, byRace, matchups, regular, postseason, regularStandings, playoffs, chopped, standings };
 }
 
+export type LeagueScores = Awaited<ReturnType<typeof computeLeagueScores>>;
+
+/** The regular season order as it stood once this many of its races were done. */
+export function orderAfter(league: League, scores: LeagueScores, races: number): Map<string, number> {
+  const ids = scores.regularStandings.map((s) => s.teamId);
+  const done = scores.races.filter((r) => r.status === "final" && scores.regular.includes(r)).slice(0, races);
+  const records = isHeadToHead(league.settings) ? tally(ids, done.map((r) => scores.matchups.get(r.id)!)) : null;
+  return new Map(done.length ? rankTeams(ids, done, scores.byRace, records).map((s) => [s.teamId, s.rank]) : []);
+}
+
+/** Whoever has won the league, which can be more than one team when a season for total points ends level. `over` is whether every race has been run. */
+export function championsOf({ chopped, playoffs, regularStandings }: Pick<LeagueScores, "chopped" | "playoffs" | "regularStandings">, over: boolean): string[] {
+  const decided = chopped ?? playoffs;
+  if (decided) return decided.champion ? [decided.champion] : [];
+  return over ? regularStandings.filter((s) => s.rank === 1 && s.points > 0).map((s) => s.teamId) : [];
+}
+
+/** Finished races that meant something, oldest first. Once a chopped league has a winner the rest of its season doesn't count. */
+export function countedRaces({ races, byRace, chopped }: LeagueScores): Race[] {
+  const lastChop = chopped?.champion ? Math.max(0, ...chopped.teams.map((t) => t.outAfter ?? 0)) : 0;
+  // If the season ran out first, every race mattered.
+  const until = lastChop && chopped!.teams.filter((t) => t.state !== "out").length === 1 ? lastChop : Infinity;
+  return races.filter((r) => r.status === "final" && r.week! <= until && [...(byRace.get(r.id)?.values() ?? [])].some((s) => s.points !== 0));
+}
+
 /** Teams still in first, then the chopped. */
 function choppedOrder(season: StandingRow[], chopped: Chopped): StandingRow[] {
   const rows = new Map(season.map((s) => [s.teamId, s]));

@@ -1,7 +1,9 @@
 import type { Metadata } from "next";
+import { ChevronRight, Trophy } from "lucide-react";
 import Link from "next/link";
 import { LiveRefresh } from "@/components/live-refresh";
 import { AVERAGE } from "@/components/matchup";
+import { BringBack } from "@/components/bring-back";
 import { ChoppedTable } from "@/components/chopped";
 import { PlayoffTable } from "@/components/playoffs";
 import { TeamBadge } from "@/components/team-badge";
@@ -13,6 +15,7 @@ import { requireMember } from "@/lib/services/leagues";
 import { getPairings } from "@/lib/services/matchups";
 import { getPointsRaces } from "@/lib/services/races";
 import { getLeagueScores } from "@/lib/services/scores";
+import { whatsNext } from "@/lib/services/seasons";
 
 export const metadata: Metadata = { title: "Standings" };
 
@@ -20,7 +23,7 @@ const LETTER = { won: "W", lost: "L", tied: "T" } as const;
 const COLOR = { won: "text-go", lost: "text-stop", tied: "text-muted" } as const;
 
 export default async function StandingsPage({ params }: { params: Promise<{ id: string }> }) {
-  const { league, team, teams } = await requireMember((await params).id);
+  const { league, team, teams, user, isCommissioner } = await requireMember((await params).id);
   const versus = isHeadToHead(league.settings);
   const { standings, races, byRace, matchups, playoffs, postseason, regularStandings, chopped } = await getLeagueScores(league.id);
   const rules = playoffRules(league.settings);
@@ -35,7 +38,7 @@ export default async function StandingsPage({ params }: { params: Promise<{ id: 
     return side ? { ...side, outcome: outcome(side) } : null;
   };
 
-  const [pairings, season] = await Promise.all([getPairings(league.id), getPointsRaces(league.seriesId, league.season)]);
+  const [pairings, season, next] = await Promise.all([getPairings(league.id), getPointsRaces(league.seriesId, league.season), whatsNext(league, user.id)]);
   const now = new Date();
   // From the scheduled start until the results are in. Anything still open half a day later was rained out.
   const running = season.find((r) => r.week! >= league.startWeek && r.status !== "final" && lineupLocked(r, now) && now.getTime() - r.scheduledAt.getTime() < 12 * 3600_000 && r.scheduledAt <= now);
@@ -50,6 +53,12 @@ export default async function StandingsPage({ params }: { params: Promise<{ id: 
 
   return (
     <div className="mx-auto max-w-6xl space-y-8 px-4 py-6">
+      <BringBack leagueId={league.id} next={next} isCommissioner={isCommissioner} season={league.season} />
+      <Link href={`${base}/standings/trophies`} className="panel flex items-center gap-3 px-4 py-3 hover:border-action">
+        <Trophy className="size-6 shrink-0 text-caution" aria-hidden />
+        <span className="min-w-0 flex-1"><strong className="block">Trophy room</strong><span className="block text-sm text-muted">Champions, records and rivalries</span></span>
+        <ChevronRight className="size-5 shrink-0 text-muted" aria-hidden />
+      </Link>
       {running && <LiveRefresh url={`/api/leagues/${league.id}/live?race=${running.id}`} />}
       {running?.status === "live" && (
         <p className="rounded-md bg-you px-3 py-2">

@@ -3,28 +3,31 @@ import { Gavel } from "lucide-react";
 import Link from "next/link";
 import { duration, plural, points } from "@/lib/format";
 import { BID_DAYS, bidRules, CHAMPIONSHIP_INFO, chopRules, describeLate, FORMAT_INFO, fullTimeSlots, garageSlots, isHeadToHead, isOpenPool, lateRules, playoffRules, STANDINGS_INFO, tradeRules } from "@/lib/game/settings";
+import { BringBack } from "@/components/bring-back";
 import { ScoringSummary } from "@/components/rules-fields";
 import { db } from "@/lib/db";
 import { getFullTime } from "@/lib/services/full-time";
 import { requireMember, rulesLocked } from "@/lib/services/leagues";
 import { getDriverPool } from "@/lib/services/races";
+import { whatsNext } from "@/lib/services/seasons";
 import { FullTimeList, InviteBox, LeagueDanger, RulesEditor, TeamList } from "./manage";
 
 export const metadata: Metadata = { title: "League" };
 
 export default async function SettingsPage({ params }: { params: Promise<{ id: string }> }) {
-  const { league, team, teams, isCommissioner } = await requireMember((await params).id);
+  const { league, team, teams, user, isCommissioner } = await requireMember((await params).id);
   const s = league.settings;
   const playoffs = playoffRules(s);
   const late = lateRules(s);
   const chopping = chopRules(s);
   const bids = bidRules(league.format, s);
   const trading = tradeRules(league.format, s);
-  const [fullTime, pool, locked, draft] = await Promise.all([
+  const [fullTime, pool, locked, draft, next] = await Promise.all([
     getFullTime(league, team.id),
     getDriverPool(league.seriesId, league.season),
     rulesLocked(league),
     league.format === "season_draft" ? db.query.drafts.findFirst({ where: (d, { and, eq, isNull }) => and(eq(d.leagueId, league.id), isNull(d.raceId)) }) : undefined,
+    whatsNext(league, user.id),
   ]);
   const slots = garageSlots(s);
   const rules: [string, string][] = [
@@ -52,7 +55,8 @@ export default async function SettingsPage({ params }: { params: Promise<{ id: s
   ];
   return (
     <div className="mx-auto max-w-6xl space-y-8 px-4 py-6">
-      <InviteBox code={league.inviteCode} open={teams.length < league.maxTeams && !(league.format === "season_draft" && draft?.status !== "scheduled") && !(chopping && locked)} spots={league.maxTeams - teams.length} />
+      <BringBack leagueId={league.id} next={next} isCommissioner={isCommissioner} season={league.season} />
+      <InviteBox code={league.inviteCode} open={!next.over && teams.length < league.maxTeams && !(league.format === "season_draft" && draft?.status !== "scheduled") && !(chopping && locked)} spots={league.maxTeams - teams.length} />
       <div className="grid gap-8 lg:grid-cols-2">
         <TeamList leagueId={league.id} myTeamId={team.id} isCommissioner={isCommissioner} headToHead={isHeadToHead(s)} teams={teams.map((t) => ({ id: t.id, name: t.name, logo: t.logo, catchphrase: t.catchphrase, manager: t.managerName, commissioner: t.userId === league.commissionerId }))} />
         <section aria-labelledby="rules">

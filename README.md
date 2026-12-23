@@ -25,6 +25,12 @@ Private fantasy leagues for NASCAR's Cup, O'Reilly and Truck series, with live s
 
 **League chat** has pictures, reactions, replies, @mentions and editing, and shows who has read what and who's typing. With a free [KLIPY](https://partner.klipy.com) key it also has GIFs, memes, clips and stickers. There's a badge for new messages, and each person picks what they get notified about: mentions and replies, everything or nothing. The app also posts trades, pickups and anything the commissioner changes there.
 
+**Private messages** are between two managers, with everything the league chat has except @mentions. Nobody else in the league can open them, including the commissioner. If either team leaves the league, the conversation is deleted.
+
+**Weekly recap**: the morning after a race, the top score, worst bench decision and closest finish go in the chat as a picture. Its own page has more, and a button to share the picture anywhere.
+
+**Trophy room** (on the Standings tab): past champions, league records and how each pair of managers has done against each other. When a season is over, the commissioner can bring the league back for the next one with one tap. Every team, name, logo and rule comes along, and the trophy room keeps the history.
+
 **Commissioner fixes**: once a race has locked, the commissioner can correct a team's lineup or add and take away points, always with a reason the league can see.
 
 **Reminders**: a phone or browser notification if your lineup isn't ready, a day before it locks and again in the last three hours. They cover trade offers and chat mentions too. Each person turns them on from the home page. On iPhone the app has to be on the Home Screen first.
@@ -97,7 +103,10 @@ Tests that play whole leagues need a throwaway database, which they **erase**: `
 - **Matchups** are a round robin worked out from who's in the league (`src/lib/game/matchups.ts`), and saved per race when lineups lock so late arrivals can't change past results. With an odd number of teams, the one left over faces the average score of the others.
 - **Chops** follow from the results (`src/lib/game/chopped.ts`) for a day after the race, or until the next one starts. Then they're written to the league for good, so a later penalty can't bring a team back.
 - **Refreshing**: there's no always-on worker. Page views refresh stale data in the background, open race pages poll every 12 seconds, and an hourly job covers the rest: it sends reminders, opens bids, clears out pictures that were added to a message but never sent, and once a day reads everything from NASCAR again. It uses [Vercel Schedules](https://vercel.com/docs/schedules), which the free plan includes.
-- **Chat pictures**: the browser shrinks a photo before sending it, then the server redraws it, which drops hidden details like where it was taken. Pictures are kept in the database, up to 300 MB in all, and only a league's own managers can open them.
+- **Chat pictures**: the browser shrinks a photo before sending it, then the server redraws it, which drops hidden details like where it was taken. Pictures are kept in the database, up to 300 MB in all, and only a league's own managers can open them. One sent privately only opens for the two people in that conversation.
+- **Private messages** are in the same table as the league chat, with the conversation they belong to. Everything in `src/lib/services/chat.ts` works on one room, and a private room is always looked up from the signed-in manager's own team. They aren't encrypted, so whoever can open the database can read them.
+- **Recaps** are worked out from results by `src/lib/game/recap.ts` and drawn on the server by `src/lib/services/recap-picture.tsx`. A season draft's rosters are saved when a race locks, so the bench is the one each team had that day.
+- **Bringing a league back** makes a new league that points to the old one, which stays as it was. The trophy room follows those links.
 - **Bids** are opened by the first visit or hourly run after their time (`src/lib/game/waivers.ts` works out when). If the usual day is less than 24 hours before the next lock, they're opened earlier.
 - **Notifications** use the standard Web Push service built into browsers, with keys the app makes for itself (`src/lib/services/push.ts`). There's nothing to sign up for.
 - **Garage lock**: every swap asks NASCAR for the current lap first. If the feed can't confirm that stage 3 hasn't started, the swap is refused.

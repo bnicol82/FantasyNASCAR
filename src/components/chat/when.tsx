@@ -26,3 +26,14 @@ export function DayName({ at }: { at: string }) {
   }
   return new Intl.DateTimeFormat("en-US", { weekday: "short", month: "short", day: "numeric", timeZone: zone(mounted) }).format(date);
 }
+
+/** Short enough for a list: the time today, then the day, then the date. */
+export function Ago({ at }: { at: string }) {
+  const mounted = useMounted();
+  const date = new Date(at);
+  const now = new Date();
+  if (mounted && dayOf(at, true) === dayOf(now.toISOString(), true)) return <Clock at={at} />;
+  const recent = mounted && now.getTime() - date.getTime() < 6 * 86_400_000;
+  const text = new Intl.DateTimeFormat("en-US", { ...(recent ? { weekday: "short" } : { month: "short", day: "numeric" }), timeZone: zone(mounted) }).format(date);
+  return <time dateTime={at}>{text}</time>;
+}

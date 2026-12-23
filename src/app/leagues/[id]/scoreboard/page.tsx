@@ -1,4 +1,6 @@
 import type { Metadata } from "next";
+import { Newspaper } from "lucide-react";
+import Link from "next/link";
 import { AVERAGE, AVERAGE_NOTE } from "@/components/matchup";
 import { RaceBanner } from "@/components/race-banner";
 import { Scoreboard } from "@/components/race-room";
@@ -10,7 +12,7 @@ import { requireMember } from "@/lib/services/leagues";
 import { getRaceView } from "@/lib/services/live";
 import { getPairings } from "@/lib/services/matchups";
 import { getPointsRaces } from "@/lib/services/races";
-import { getLeagueScores } from "@/lib/services/scores";
+import { countedRaces, getLeagueScores } from "@/lib/services/scores";
 import { bannerLock, pickRace, teamNames, toBanner } from "@/lib/services/view";
 import { standingNote } from "@/lib/standing";
 
@@ -60,6 +62,7 @@ export default async function ScoreboardPage({ params, searchParams }: { params:
       </>
     );
   }
+  const hasRecap = race.status === "final" && countedRaces(await getLeagueScores(league.id)).some((r) => r.id === race.id);
   return (
     <Scoreboard
       key={race.id}
@@ -68,7 +71,12 @@ export default async function ScoreboardPage({ params, searchParams }: { params:
       teams={teamNames(teams)}
       myTeamId={team.id}
       usesGarage={usesGarage}
-      picker={picker}
+      picker={hasRecap ? (
+        <div className="flex items-start gap-3">
+          <div className="min-w-0 flex-1">{picker}</div>
+          <Link href={`/leagues/${league.id}/scoreboard/recap?week=${race.week}`} className="btn min-h-9 shrink-0 bg-flag-yellow px-3 text-pit hover:brightness-105"><Newspaper className="size-4" aria-hidden />Recap</Link>
+        </div>
+      ) : picker}
     />
   );
 }

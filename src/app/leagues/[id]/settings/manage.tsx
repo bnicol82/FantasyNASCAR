@@ -1,6 +1,6 @@
 "use client";
 
-import { Check, Copy } from "lucide-react";
+import { Check, Copy, MessageCircle } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
@@ -57,7 +57,7 @@ export function TeamList({ leagueId, teams, myTeamId, isCommissioner, headToHead
                 </div>
               </div>
               <div className="flex gap-2">
-                {mine && <Link href={`/leagues/${leagueId}/team`} className="btn btn-quiet btn-sm">Edit team</Link>}
+                {mine ? <Link href={`/leagues/${leagueId}/team`} className="btn btn-quiet btn-sm">Edit team</Link> : <Link href={`/leagues/${leagueId}/chat/private/${t.id}`} className="btn btn-quiet btn-sm"><MessageCircle className="size-4" aria-hidden />Message</Link>}
                 {canRemove && (confirm === t.id ? (
                   <>
                     <button type="button" className="btn btn-danger btn-sm" disabled={pending} onClick={() => run(() => removeTeamAction(leagueId, t.id), () => { setConfirm(null); if (mine) router.push("/"); })}>{mine ? "Yes, leave" : "Yes, remove"}</button>
@@ -69,7 +69,7 @@ export function TeamList({ leagueId, teams, myTeamId, isCommissioner, headToHead
           );
         })}
       </ul>
-      {confirm && <p className="mt-2 text-sm text-muted">Leaving deletes the team&apos;s lineups and scores for good.{headToHead && " Matchups against it will count against the league average instead, which can change past results."}</p>}
+      {confirm && <p className="mt-2 text-sm text-muted">Leaving deletes the team&apos;s lineups, scores and private messages for good.{headToHead && " Matchups against it will count against the league average instead, which can change past results."}</p>}
       {error && <p role="alert" className="mt-2 font-semibold text-stop">{error}</p>}
     </section>
   );
@@ -176,7 +176,7 @@ export function LeagueDanger({ leagueId, name }: { leagueId: string; name: strin
   return (
     <section aria-labelledby="delete" className="border-t border-line pt-6">
       <h2 id="delete" className="display text-3xl uppercase">Delete league</h2>
-      <p className="mt-1 text-muted">This removes every team, draft and score. It can&apos;t be undone.</p>
+      <p className="mt-1 text-muted">This removes every team, draft and score, and takes this season out of the trophy room. It can&apos;t be undone.</p>
       <form className="mt-3 flex max-w-xl flex-wrap items-end gap-2" onSubmit={(e) => { e.preventDefault(); run(() => deleteLeagueAction(leagueId, typed), () => router.push("/")); }}>
         <label className="min-w-0 flex-1">Type <strong>{name}</strong> to confirm<input className="input mt-1" value={typed} onChange={(e) => setTyped(e.target.value)} autoComplete="off" /></label>
         <button className="btn btn-danger" disabled={pending || typed.trim() !== name}>Delete league</button>

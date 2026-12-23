@@ -1,17 +1,20 @@
 import "./env";
-import { eq } from "drizzle-orm";
+import { eq, inArray } from "drizzle-orm";
 import { hashPassword } from "better-auth/crypto";
 import { randomUUID } from "node:crypto";
 import sharp from "sharp";
-import { account, chatPictures, chatReactions, db, draftPicks, fullTimeDrivers, leagueMessages, leagues, lineups, races, scoreAdjustments, teams, user } from "@/lib/db";
+import { account, chatPictures, chatReactions, db, draftPicks, fullTimeDrivers, leagueMessages, leagues, lineups, raceEntries, races, scoreAdjustments, teams, user } from "@/lib/db";
 import { shuffle } from "@/lib/game/draft";
 import { SCORING_PRESETS } from "@/lib/game/scoring";
 import { DEFAULT_SETTINGS, type LeagueFormat, type LeagueSettings } from "@/lib/game/settings";
 import { refreshAll } from "@/lib/nascar/sync";
+import { markSeen, privateRoom, sendMessage } from "@/lib/services/chat";
 import { getCurrentDraft, startDraft, tickDraft } from "@/lib/services/drafts";
 import { createLeague, getLeague, getTeams, joinLeague } from "@/lib/services/leagues";
+import { settleLeague } from "@/lib/services/lineups";
 import { offerTrade } from "@/lib/services/moves";
 import { focusRace, getDriverPool, getPointsRaces } from "@/lib/services/races";
+import { postRecaps } from "@/lib/services/recap";
 
 /** Fills a development database with a demo login and leagues that are partway through a simulated season. */
 if (!/^http:\/\/(localhost|127\.0\.0\.1)/.test(process.env.NASCAR_FEED_BASE ?? "")) {
@@ -55,7 +58,7 @@ async function build(name: string, format: LeagueFormat, scoring: keyof typeof S
 }
 
 const LOOKS = [["icon:flag:7", "Finish first, or finish trying"], ["icon:wrench:1", "Tighten this"], [null, "Turn left. Repeat."], ["icon:rocket:5", null], ["icon:swords:0", "If you ain't rubbin', you ain't racin'"], ["icon:turtle:3", "Slow and steady wins absolutely nothing"]] as const;
-const dress = (list: { id: string }[]) => Promise.all(list.map((t, i) => db.update(teams).set({ logo: LOOKS[i]![0], catchphrase: LOOKS[i]![1] }).where(eq(teams.id, t.id))));
+const dress = (list: { id: string; userId: string }[]) => Promise.all(list.map((t) => { const [logo, catchphrase] = LOOKS[ids.indexOf(t.userId)]!; return db.update(teams).set({ logo, catchphrase }).where(eq(teams.id, t.id)); }));
 
 const cap = DEFAULT_SETTINGS.weekly_starts.startCap;
 const starts = await build("Sunday Drivers", "weekly_starts", "nascar", true, { startCap: { ...cap, fullTime: 2 }, playoffs: { ...DEFAULT_SETTINGS.weekly_starts.playoffs, enabled: true, teams: 4 } });
@@ -119,6 +122,46 @@ for (const [n, line] of TALK.entries()) {
 }
 // Everyone else has read most of it.
 for (const [i, upTo] of [[1, 9], [2, 8], [3, 8], [4, 10], [5, 6]] as const) await db.update(teams).set({ chatSeen: said[upTo]! }).where(eq(teams.id, teamOf(i)));
+
+// Two private conversations of the demo manager's, one with something new in it, and one between other people.
+const PRIVATE: [number, number, [number, string][]][] = [
+  [0, 2, [[0, "Did you really get docked for a late lineup?"], [2, "Three weeks running. I have a system now"]]],
+  [0, 1, [[1, "So about that trade. I'd do it straight up if you throw in a bench driver."], [0, "Which one?"], [1, "Whoever you like least. I just need a body for the road courses."], [0, "Let me see how practice goes"], [1, "Fine, but the offer's gone once the green flag drops"], [1, "👀"]]],
+  [3, 4, [[3, "Don't tell anyone but I'm bidding everything I have this week"]]],
+];
+for (const [a, b, lines] of PRIVATE) {
+  let last = 0;
+  for (const [i, [by, body]] of lines.entries()) {
+    last = await sendMessage(dynasty.league, teamOf(by), { body, to: teamOf(by === a ? b : a) });
+    await db.update(leagueMessages).set({ createdAt: new Date(Date.now() - (b * 200 + (lines.length - i) * 7) * 60_000) }).where(eq(leagueMessages.id, last));
+  }
+  const room = (await privateRoom(dynasty.league, teamOf(a), teamOf(b)))!;
+  if (b !== 1) await markSeen(room, teamOf(a), last);
+}
+
+await settleLeague(dynasty.league);
+await postRecaps(dynasty.league, new Date(past.at(-1)!.scheduledAt.getTime() + 2 * 86_400_000));
+
+// Last year: the same races with other results, so there's a trophy room to look at and a league to bring back.
+const YEAR = 1_000_000;
+const lastYear = past.map((r, i) => ({ ...r, id: r.id + YEAR, season: season - 1, scheduledAt: new Date(r.scheduledAt.getTime() - 365 * 86_400_000), isPlayoff: i >= past.length - 3 }));
+await db.insert(races).values(lastYear).onConflictDoNothing();
+const results = Map.groupBy(await db.select().from(raceEntries).where(inArray(raceEntries.raceId, past.map((r) => r.id))), (e) => e.raceId);
+for (const [i, r] of past.entries()) await db.insert(raceEntries).values(results.get(past[(i + 3) % past.length]!.id)!.map((e) => ({ ...e, raceId: r.id + YEAR }))).onConflictDoNothing();
+const OLD_NAMES = ["Checkered Past", "Lug Nut Loosely", "Turn Four Trouble", "Priya's Pit Crew", "Rubbin' Is Racin'", "Marbles Up High"];
+async function finished(name: string, format: LeagueFormat, starters: number, tweak: Partial<LeagueSettings>) {
+  const made = await build(name, format, "nascar", true, tweak);
+  await db.update(leagues).set({ season: season - 1 }).where(eq(leagues.id, made.league.id));
+  await dress(made.teams);
+  for (const t of made.teams) await db.update(teams).set({ name: OLD_NAMES[ids.indexOf(t.userId)]!, createdAt: new Date(lastYear[0]!.scheduledAt.getTime() - 86_400_000) }).where(eq(teams.id, t.id));
+  for (const race of lastYear) for (const t of made.teams) await db.insert(lineups).values({ teamId: t.id, raceId: race.id, starters: shuffle(pool.slice(0, 24)).slice(0, starters), garage: [] });
+  const league = (await getLeague(made.league.id))!;
+  await settleLeague(league);
+  return league;
+}
+const before = await finished("Backstretch Keepers", "weekly_starts", 3, { standings: "head_to_head", playoffs: { ...DEFAULT_SETTINGS.season_draft.playoffs, enabled: true, teams: 4 } });
+await db.update(leagues).set({ previousId: before.id }).where(eq(leagues.id, dynasty.league.id));
+await finished("Short Track Social", "weekly_starts", 3, {});
 
 await build("Thursday Night Draft", "weekly_draft", "nascar", false);
 

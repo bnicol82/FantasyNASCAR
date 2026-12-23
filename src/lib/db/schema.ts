@@ -1,5 +1,5 @@
 import {
-  bigint, boolean, customType, doublePrecision, index, integer, jsonb, pgEnum, pgTable, primaryKey, text, timestamp, unique, uniqueIndex, uuid,
+  bigint, boolean, customType, doublePrecision, index, integer, jsonb, pgEnum, pgTable, primaryKey, text, timestamp, unique, uniqueIndex, uuid, type AnyPgColumn,
 } from "drizzle-orm/pg-core";
 import { sql } from "drizzle-orm";
 import type { ChatAlerts } from "@/lib/chat";
@@ -216,6 +216,8 @@ export const leagues = pgTable("leagues", {
   startWeek: integer("start_week").notNull(),
   /** Teams already knocked out of a chopped league, in order. */
   chops: jsonb("chops").$type<Chop[]>().notNull().default([]),
+  /** The season before this one, when the league has been brought back. It can only be brought back once a year. */
+  previousId: uuid("previous_id").unique().references((): AnyPgColumn => leagues.id, { onDelete: "set null" }),
   createdAt: createdAt(),
 });
 
@@ -372,6 +374,10 @@ export const leagueRaces = pgTable(
     lineupsClosedAt: ts("lineups_closed_at").notNull().defaultNow(),
     /** Who faced whom, in head-to-head leagues. */
     matchups: jsonb("matchups").$type<Pairing[]>(),
+    /** Every team's drivers at the time, in leagues that draft for the season. Later trades and pickups don't change them. */
+    rosters: jsonb("rosters").$type<Record<string, number[]>>(),
+    /** When the recap went out in the chat. */
+    recapAt: ts("recap_at"),
   },
   (t) => [primaryKey({ columns: [t.leagueId, t.raceId] })],
 );
@@ -437,15 +443,45 @@ export const scoreAdjustments = pgTable(
 
 /* ---------- chat ---------- */
 
+/** A private conversation between two managers. It starts with its first message, and goes when either team leaves. */
+export const privateChats = pgTable(
+  "private_chats",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    leagueId: uuid("league_id").notNull().references(() => leagues.id, { onDelete: "cascade" }),
+    /** The two teams, lowest id first, so there's only ever one conversation between them. */
+    firstTeamId: uuid("first_team_id").notNull().references(() => teams.id, { onDelete: "cascade" }),
+    secondTeamId: uuid("second_team_id").notNull().references(() => teams.id, { onDelete: "cascade" }),
+    createdAt: createdAt(),
+  },
+  (t) => [unique("private_chats_pair_key").on(t.firstTeamId, t.secondTeamId), index("private_chats_second_idx").on(t.secondTeamId)],
+);
+
+/** Where each of the two is up to. */
+export const privateChatMembers = pgTable(
+  "private_chat_members",
+  {
+    chatId: uuid("chat_id").notNull().references(() => privateChats.id, { onDelete: "cascade" }),
+    teamId: uuid("team_id").notNull().references(() => teams.id, { onDelete: "cascade" }),
+    seen: integer("seen").notNull().default(0),
+    typingAt: ts("typing_at"),
+  },
+  (t) => [primaryKey({ columns: [t.chatId, t.teamId] }), index("private_chat_members_team_idx").on(t.teamId)],
+);
+
 export const leagueMessages = pgTable(
   "league_messages",
   {
     id: integer("id").primaryKey().generatedAlwaysAsIdentity(),
     leagueId: uuid("league_id").notNull().references(() => leagues.id, { onDelete: "cascade" }),
+    /** The private conversation this belongs to. Null for the league's own chat, so anything reading that has to ask for null. */
+    privateChatId: uuid("private_chat_id").references(() => privateChats.id, { onDelete: "cascade" }),
     /** Who wrote it. Null for league news, and for a team that has since left. */
     teamId: uuid("team_id").references(() => teams.id, { onDelete: "set null" }),
     /** The app reporting a trade, a pickup or something the commissioner did. Nobody can delete these. */
     news: boolean("news").notNull().default(false),
+    /** The race this news is the recap of, by its number in the season. */
+    recapWeek: integer("recap_week"),
     /** Mentions are kept as <@team id>, so they follow a team that changes its name. Can be empty when there's something else to show. */
     body: text("body").notNull(),
     /** Made up by the sender's browser, so trying again after a lost connection never posts twice. */
@@ -458,7 +494,7 @@ export const leagueMessages = pgTable(
     editedAt: ts("edited_at"),
     createdAt: createdAt(),
   },
-  (t) => [index("league_messages_league_idx").on(t.leagueId, t.id)],
+  (t) => [index("league_messages_league_idx").on(t.leagueId, t.id), index("league_messages_private_idx").on(t.privateChatId, t.id)],
 );
 
 /** Pictures in the chat. They're uploaded first, and join their message when it's sent. */

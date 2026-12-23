@@ -190,7 +190,7 @@ async function closeRace(league: League, race: Race, versus: boolean) {
   const matchups = versus ? planRound(league, members, race) : null;
   const owned = new Map(await Promise.all(members.map(async (t) => [t.id, await ownedDrivers(league, t.id, race.id)] as const)));
   await db.transaction(async (tx) => {
-    const claimed = await tx.insert(leagueRaces).values({ leagueId: league.id, raceId: race.id, matchups }).onConflictDoNothing().returning();
+    const claimed = await tx.insert(leagueRaces).values({ leagueId: league.id, raceId: race.id, matchups, rosters: league.format === "season_draft" ? Object.fromEntries(owned) : null }).onConflictDoNothing().returning();
     if (!claimed.length) return;
     const [{ chops }] = (await tx.select({ chops: leagues.chops }).from(leagues).where(eq(leagues.id, league.id))) as [{ chops: Chop[] }];
     const chopped = new Set(chops.flatMap((c) => c.teams));
@@ -225,12 +225,15 @@ async function unsealLineups(tx: Tx, raceId: number, teamIds: string[]) {
 }
 
 /** Leagues in seasons that are still running, for the scheduled job. */
-export async function settleAllLeagues() {
-  const active = await db
+export const activeLeagues = () =>
+  db
     .selectDistinct({ league: leagues })
     .from(leagues)
     .innerJoin(races, and(eq(races.seriesId, leagues.seriesId), eq(races.season, leagues.season)))
     .where(gt(races.scheduledAt, new Date(Date.now() - 7 * 86_400_000)));
+
+export async function settleAllLeagues() {
+  const active = await activeLeagues();
   let failed = 0;
   for (const { league } of active) {
     await settleLeague(league).catch((e) => {

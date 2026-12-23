@@ -15,6 +15,7 @@ import { countWaiting } from "@/lib/services/moves";
 import { pushKey } from "@/lib/services/push";
 import { currentSeason, focusRace, getPointsRaces } from "@/lib/services/races";
 import { getLeagueScores } from "@/lib/services/scores";
+import { continuedLeagues } from "@/lib/services/seasons";
 import { lineupProblem, stillPlaying } from "@/lib/services/todo";
 import { toBanner } from "@/lib/services/view";
 import { standingNote } from "@/lib/standing";
@@ -26,8 +27,13 @@ export default async function HomePage() {
   const banner = race && <RaceBanner race={toBanner(race)} started={lineupLocked(race, new Date())} />;
   if (!user) return <Landing banner={banner} />;
 
-  const mine = await getMyLeagues(user.id);
+  const [all, continued] = await Promise.all([getMyLeagues(user.id), continuedLeagues(user.id)]);
+  // A league that has been brought back is played in its new season. The old one stays within reach below.
+  const mine = all.filter((m) => !continued.has(m.league.id));
+  const past = all.filter((m) => continued.has(m.league.id));
   const [cards, key] = await Promise.all([Promise.all(mine.map(async (m) => ({ ...m, ...(await leagueStatus(m)) }))), mine.length ? pushKey().catch((e) => void console.error("[push]", e)) : null]);
+  // Leagues still being played come first.
+  cards.sort((a, b) => Number(a.over) - Number(b.over));
   return (
     <>
       {banner}
@@ -59,6 +65,16 @@ export default async function HomePage() {
             ))}
           </ul>
         )}
+        {past.length > 0 && (
+          <details className="mt-4">
+            <summary className="cursor-pointer font-semibold text-muted hover:text-ink">Past seasons</summary>
+            <ul className="panel mt-2 divide-y divide-line">
+              {past.map((m) => (
+                <li key={m.league.id}><Link href={`/leagues/${m.league.id}/standings`} className="flex items-center gap-3 px-4 py-3 hover:text-action"><TeamBadge team={m.team} size="sm" /><span className="min-w-0 flex-1 truncate font-semibold">{m.league.name}</span><span className="text-muted">{m.league.season}</span></Link></li>
+              ))}
+            </ul>
+          </details>
+        )}
         {key && <Reminders publicKey={key} />}
         <JoinByCode />
       </div>
@@ -72,11 +88,11 @@ async function leagueStatus({ league, team }: Awaited<ReturnType<typeof getMyLea
   const base = `/leagues/${league.id}`;
   const { standings } = await getLeagueScores(league.id);
   const me = standings.find((s) => s.teamId === team.id);
-  const common = { rank: me?.rank ?? 1, points: me?.points ?? 0, record: me?.record ?? null, note: me?.playoff || me?.chop ? standingNote(me) : null, scored: (me?.points ?? 0) > 0 || (standings[0]?.points ?? 0) > 0, urgent: false, href: base };
+  const common = { rank: me?.rank ?? 1, points: me?.points ?? 0, record: me?.record ?? null, note: me?.playoff || me?.chop ? standingNote(me) : null, scored: (me?.points ?? 0) > 0 || (standings[0]?.points ?? 0) > 0, urgent: false, over: false, href: base };
   const race = focusRace((await getPointsRaces(league.seriesId, league.season)).filter((r) => r.week! >= league.startWeek));
-  if (!race) return { ...common, href: `${base}/standings`, status: "Season complete" };
+  if (!race) return { ...common, over: true, note: common.note ?? `${points(common.points)} points`, href: `${base}/standings/trophies`, status: "Season complete" };
 
-  if (standings.some((s) => s.chop?.state === "champion")) return { ...common, href: `${base}/standings`, status: "This league has a winner" };
+  if (standings.some((s) => s.chop?.state === "champion")) return { ...common, href: `${base}/standings/trophies`, status: "This league has a winner" };
 
   const draft = await getCurrentDraft(league);
   if (draft?.status === "live" || draft?.status === "paused") return { ...common, href: `${base}/draft`, urgent: true, status: "Your draft is live now" };

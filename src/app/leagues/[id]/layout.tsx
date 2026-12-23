@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import { Pencil } from "lucide-react";
 import Link from "next/link";
+import { after } from "next/server";
 import type { ReactNode } from "react";
 import { ChatLink } from "@/components/chat/chat-link";
 import { LeagueTabs } from "@/components/league-tabs";
@@ -11,6 +12,7 @@ import { seriesShort } from "@/lib/nascar/series";
 import { countUnread } from "@/lib/services/chat";
 import { getLeague, requireMember } from "@/lib/services/leagues";
 import { settleLeague } from "@/lib/services/lineups";
+import { postRecaps } from "@/lib/services/recap";
 import { getLeagueScores } from "@/lib/services/scores";
 import { standingLine } from "@/lib/standing";
 
@@ -24,6 +26,8 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
 export default async function LeagueLayout({ children, params }: Props) {
   const { league, team, teams } = await requireMember((await params).id);
   await settleLeague(league);
+  // The hourly job does this too. Here it covers a site without one.
+  after(() => postRecaps(league).catch((e) => console.error("[recap]", e)));
   const [{ standings }, unread] = await Promise.all([getLeagueScores(league.id), countUnread(team)]);
   const line = standingLine(standings.find((s) => s.teamId === team.id)!);
   return (

@@ -24,6 +24,9 @@ export function focusRace<T extends Pick<Race, "status" | "scheduledAt">>(list: 
   return pending ?? null;
 }
 
+/** Whether every race has been run, or never will be. */
+export const seasonOver = (list: Pick<Race, "status" | "scheduledAt">[], now = new Date()) => list.length > 0 && focusRace(list, now) === null;
+
 /** Season people are playing now: the one with the next points race, or the latest if none is scheduled. */
 export const currentSeason = cache(async (seriesId: number) => {
   const [next] = await db

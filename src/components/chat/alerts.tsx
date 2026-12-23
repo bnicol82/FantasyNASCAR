@@ -8,8 +8,8 @@ import type { ChatAlerts } from "@/lib/chat";
 import { checkPush, turnOnPush, type PushState } from "@/lib/push-client";
 
 const CHOICES: [ChatAlerts, string, string][] = [
-  ["mentions", "Mentions and replies", "When someone @mentions you or everyone, or answers you."],
-  ["all", "Every message", "Everything anyone says in this league."],
+  ["mentions", "Mentions and replies", "When someone @mentions you or everyone, answers you, or writes to you privately."],
+  ["all", "Every message", "Everything anyone says in this league, and your private messages."],
   ["off", "Nothing", "The number on the Chat button still shows what's new."],
 ];
 const DEVICE: Partial<Record<PushState, string>> = {

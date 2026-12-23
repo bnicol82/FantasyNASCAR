@@ -22,6 +22,7 @@ import { saveLineup, swapDuringRace } from "@/lib/services/lineups";
 import { addDrop, answerTrade, cancelBid, cancelTrade, offerTrade, placeBid, reviewTrade } from "@/lib/services/moves";
 import { saveOdds } from "@/lib/services/odds";
 import { notify, subscribe, unsubscribe } from "@/lib/services/push";
+import { bringBack } from "@/lib/services/seasons";
 import { updateTeam } from "@/lib/services/teams";
 import { TEAM_COLORS, TEAM_ICONS } from "@/lib/team-logo";
 
@@ -273,6 +274,15 @@ export async function deleteLeagueAction(leagueId: string, confirmName: string):
   });
 }
 
+/** Returns next season's league. */
+export async function bringBackAction(leagueId: string): Promise<Result<string>> {
+  const { league, isCommissioner } = await requireMember(uuid.parse(leagueId));
+  return run(async () => {
+    if (!isCommissioner) throw new GameError("Only the commissioner can bring the league back.");
+    return bringBack(league);
+  });
+}
+
 /* ---------- commissioner fixes ---------- */
 
 const reason = z.string().trim().min(3, "Say why, so the league knows.").max(200, "Reasons can be up to 200 characters.").transform(oneLine);
@@ -323,6 +333,8 @@ const draft = z
     replyTo: messageId.nullable(),
     pictures: z.array(uuid).max(MAX_PICTURES, `A message can have up to ${MAX_PICTURES} pictures.`),
     media: media.nullable(),
+    /** The team it's for, when it's a private message. */
+    to: uuid.nullable(),
     /** What was searched for to find it. */
     search: z.string().max(60).optional(),
   })

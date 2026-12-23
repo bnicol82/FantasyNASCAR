@@ -33,15 +33,16 @@ describe.skipIf(!url)("leagues, end to end", () => {
   let nextRace: { id: number; week: number | null };
 
   async function load() {
-    const [dbm, sync, leagues, drafts, lineups, scores, races, settings, scoring, starts, driver, news, odds, live, matchups, fullTime, teams, window, rosters, moves, waivers, chat, commissioner, reminders, chops, todo, push] = await Promise.all([
+    const [dbm, sync, leagues, drafts, lineups, scores, races, settings, scoring, starts, driver, news, odds, live, matchups, fullTime, teams, window, rosters, moves, waivers, chat, commissioner, reminders, chops, todo, push, recap, recapRules, trophies, seasons, trophyRules] = await Promise.all([
       import("@/lib/db"), import("@/lib/nascar/sync"), import("@/lib/services/leagues"), import("@/lib/services/drafts"),
       import("@/lib/services/lineups"), import("@/lib/services/scores"), import("@/lib/services/races"), import("@/lib/game/settings"), import("@/lib/game/scoring"),
       import("@/lib/services/starts"), import("@/lib/services/drivers"), import("@/lib/services/news"), import("@/lib/services/odds"),
       import("@/lib/services/live"), import("@/lib/services/matchups"), import("@/lib/services/full-time"), import("@/lib/services/teams"), import("@/lib/game/race-window"),
       import("@/lib/services/rosters"), import("@/lib/services/moves"), import("@/lib/services/waivers"), import("@/lib/services/chat"), import("@/lib/services/commissioner"),
       import("@/lib/services/reminders"), import("@/lib/services/chops"), import("@/lib/services/todo"), import("@/lib/services/push"),
+      import("@/lib/services/recap"), import("@/lib/game/recap"), import("@/lib/services/trophies"), import("@/lib/services/seasons"), import("@/lib/game/trophies"),
     ]);
-    return { ...dbm, ...sync, ...leagues, ...drafts, ...lineups, ...scores, ...races, ...settings, ...scoring, ...starts, ...driver, ...news, ...odds, ...live, ...matchups, ...fullTime, ...teams, ...window, ...rosters, ...moves, ...waivers, ...chat, ...commissioner, ...reminders, ...chops, ...todo, ...push };
+    return { ...dbm, ...sync, ...leagues, ...drafts, ...lineups, ...scores, ...races, ...settings, ...scoring, ...starts, ...driver, ...news, ...odds, ...live, ...matchups, ...fullTime, ...teams, ...window, ...rosters, ...moves, ...waivers, ...chat, ...commissioner, ...reminders, ...chops, ...todo, ...push, ...recap, ...recapRules, ...trophies, ...seasons, ...trophyRules };
   }
 
   beforeAll(async () => {
@@ -607,7 +608,7 @@ describe.skipIf(!url)("leagues, end to end", () => {
     const roster = async (u: string) => (await m.getRosters(l.id)).filter((r) => r.teamId === made.team(u)).map((r) => r.driverId);
     return { ...made, l, roster };
   };
-  const news = async (leagueId: string) => (await m.getMessages(leagueId, 50)).messages.filter((x) => x.news).map((x) => x.body);
+  const news = async (leagueId: string) => (await m.getMessages(m.leagueRoom({ id: leagueId }), 50)).messages.filter((x) => x.news).map((x) => x.body);
   /** Puts the schedule back, then makes week 3 the last race and gives everyone `days` until week 4. */
   const between = async (hoursAgo: number, days = 3) => {
     await m.syncSchedule(season);
@@ -621,8 +622,8 @@ describe.skipIf(!url)("leagues, end to end", () => {
     const { l, team } = await league("weekly_starts");
     const other = await league("weekly_starts", () => {}, ["ben", "cat"]);
     const [ann, ben] = [team("ann"), team("ben")];
-    const read = async () => (await m.getMessages(l.id, 50)).messages;
-    const unread = async (id: string) => m.countUnread((await m.getTeams(l.id)).find((t) => t.id === id)!);
+    const read = async () => (await m.getMessages(m.leagueRoom(l), 50)).messages;
+    const unread = async (id: string) => (await m.countUnread((await m.getTeams(l.id)).find((t) => t.id === id)!)).league;
     await m.sendMessage(l, ann, { body: "Good luck" });
     await m.sendMessage(l, ben, { body: "You'll need it" });
     expect((await read()).map((x) => x.body)).toEqual(["Good luck", "You'll need it"]);
@@ -630,10 +631,10 @@ describe.skipIf(!url)("leagues, end to end", () => {
     await m.postNews(m.db, l.id, "Something happened.");
     expect([await unread(ann), await unread(ben)]).toEqual([2, 1]);
     const [first, second, announced] = (await read()).map((x) => x.id) as [number, number, number];
-    await m.markSeen(ann, announced);
-    await m.markSeen(ann, first);
+    await m.markSeen(m.leagueRoom(l), ann, announced);
+    await m.markSeen(m.leagueRoom(l), ann, first);
     expect(await unread(ann)).toBe(0);
-    expect((await m.getMessages(l.id, 2))).toMatchObject({ more: true, messages: [{ id: second }, { id: announced }] });
+    expect((await m.getMessages(m.leagueRoom(l), 2))).toMatchObject({ more: true, messages: [{ id: second }, { id: announced }] });
 
     await expect(m.deleteMessage(l, ben, false, first)).rejects.toThrow(/can't be deleted/);
     await expect(m.deleteMessage(l, ann, true, announced)).rejects.toThrow(/can't be deleted/);
@@ -656,7 +657,7 @@ describe.skipIf(!url)("leagues, end to end", () => {
     const { l, team } = await league("weekly_starts");
     const other = await league("weekly_starts", () => {}, ["ben", "cat"]);
     const [ann, ben, cat] = [team("ann"), team("ben"), team("cat")];
-    const read = async () => (await m.getMessages(l.id, 50)).messages;
+    const read = async () => (await m.getMessages(m.leagueRoom(l), 50)).messages;
     const photo = await sharp({ create: { width: 3000, height: 1500, channels: 3, background: "#b3123a" } }).withExif({ IFD3: { GPSLatitude: "35/1 21/1 0/1" } }).jpeg().toBuffer();
     expect((await sharp(photo).metadata()).exif).toBeDefined();
 
@@ -682,7 +683,7 @@ describe.skipIf(!url)("leagues, end to end", () => {
     const reply = await m.sendMessage(l, ben, { body: "@ANN racing nice one", replyTo: first, media });
     expect((await read())[1]).toMatchObject({ body: `<@${ann}> nice one`, media, reply: { id: first, teamId: ann, kind: "2 pictures" } });
     const elsewhere = await m.sendMessage(other.l, other.team("ben"), { body: "Hello", replyTo: first });
-    expect((await m.getMessages(other.l.id, 5)).messages).toMatchObject([{ id: elsewhere, reply: null }]);
+    expect((await m.getMessages(m.leagueRoom(other.l), 5)).messages).toMatchObject([{ id: elsewhere, reply: null }]);
 
     // Only its writer can edit a message, and it can't be emptied unless something else is left.
     await m.editMessage(l, ben, reply, "Nice one, @cat racing");
@@ -723,13 +724,97 @@ describe.skipIf(!url)("leagues, end to end", () => {
     const { l, team } = await league("weekly_starts");
     const [ann, ben, cat] = [team("ann"), team("ben"), team("cat")];
     const id = await m.sendMessage(l, ann, { body: "Hi" });
-    await m.setTyping(ben);
-    expect(await m.getChat(l.id, 50)).toMatchObject({ seen: { [ann]: id, [ben]: 0, [cat]: 0 }, typing: [ben] });
+    await m.setTyping(m.leagueRoom(l), ben);
+    expect(await m.getChat(m.leagueRoom(l), 50)).toMatchObject({ seen: { [ann]: id, [ben]: 0, [cat]: 0 }, typing: [ben] });
     const answer = await m.sendMessage(l, ben, { body: "Hello" });
-    await m.markSeen(cat, id);
-    expect(await m.getChat(l.id, 50)).toMatchObject({ seen: { [ann]: id, [ben]: answer, [cat]: id }, typing: [] });
+    await m.markSeen(m.leagueRoom(l), cat, id);
+    expect(await m.getChat(m.leagueRoom(l), 50)).toMatchObject({ seen: { [ann]: id, [ben]: answer, [cat]: id }, typing: [] });
     await m.db.update(m.teams).set({ typingAt: new Date(Date.now() - 10_000) }).where(eq(m.teams.id, cat));
-    expect((await m.getChat(l.id, 50)).typing).toEqual([]);
+    expect((await m.getChat(m.leagueRoom(l), 50)).typing).toEqual([]);
+  });
+
+  it("keeps private messages between the two managers in them", async () => {
+    // Ann runs the league, and isn't part of the conversation.
+    const { l, team } = await league("weekly_starts");
+    const other = await league("weekly_starts", () => {}, ["ben", "cat"]);
+    const [ann, ben, cat] = [team("ann"), team("ben"), team("cat")];
+    const row = async (id: string) => (await m.getTeams(l.id)).find((t) => t.id === id)!;
+    const unread = async (id: string) => m.countUnread(await row(id));
+    const between = async (a: string, b: string) => (await m.getChat(await m.privateRoom(l, a, b), 50)).messages;
+    const everything = async (id: string) => JSON.stringify([await m.getChat(m.leagueRoom(l), 50), await m.getConversations(l, id), ...(await Promise.all([ann, ben, cat].filter((x) => x !== id).map((x) => between(id, x))))]);
+
+    expect(await m.privateRoom(l, ben, cat)).toBeNull();
+    expect(await between(ben, cat)).toEqual([]);
+    // Both write first at the same moment, and it's still one conversation.
+    const [hey, there] = await Promise.all([m.sendMessage(l, ben, { body: "Psst, secret trade", to: cat }), m.sendMessage(l, cat, { body: "You there?", to: ben })]);
+    expect(await m.db.$count(m.privateChats, eq(m.privateChats.leagueId, l.id))).toBe(1);
+    expect((await between(ben, cat)).map((x) => x.body).sort()).toEqual(["Psst, secret trade", "You there?"]);
+    expect(await between(cat, ben)).toEqual(await between(ben, cat));
+
+    // It's nowhere in what the commissioner can load, or in their counts.
+    expect(await everything(ann)).not.toMatch(/secret|You there/);
+    expect(await unread(ann)).toEqual({ league: 0, private: 0 });
+    expect(await m.getConversations(l, ann)).toMatchObject([{ last: null, unread: 0 }, { last: null, unread: 0 }]);
+    // Nor can they do anything to it by guessing its number.
+    await expect(m.react(l, ann, hey, "🔥", true)).rejects.toThrow(/was deleted/);
+    await expect(m.deleteMessage(l, ann, true, hey)).rejects.toThrow(/can't be deleted/);
+    await expect(m.editMessage(l, ann, hey, "x")).rejects.toThrow(/can't be changed/);
+    const nosy = await m.sendMessage(l, ann, { body: "What did they say?", replyTo: hey });
+    const sly = await m.sendMessage(l, ann, { body: "And here?", replyTo: hey, to: ben });
+    expect((await m.getChat(m.leagueRoom(l), 50)).messages).toMatchObject([{ id: nosy, reply: null }]);
+    expect(await between(ann, ben)).toMatchObject([{ id: sly, reply: null }]);
+    // Quoting a private message in the league's chat doesn't bring it along, even for someone who can see it.
+    const slip = await m.sendMessage(l, ben, { body: "Oops", replyTo: hey });
+    expect((await m.getChat(m.leagueRoom(l), 50)).messages.find((x) => x.id === slip)).toMatchObject({ reply: null });
+    // The same people in another league have a separate conversation there.
+    expect(await m.privateRoom(other.l, other.team("ben"), other.team("cat"))).toBeNull();
+    await expect(m.sendMessage(l, ben, { body: "Hi", to: other.team("cat") })).rejects.toThrow(/isn't in this league/);
+    await expect(m.sendMessage(l, ben, { body: "Hi me", to: ben })).rejects.toThrow(/isn't in this league/);
+
+    // Pictures are only for the two of them.
+    const photo = await m.savePicture(l, ben, await sharp({ create: { width: 40, height: 20, channels: 3, background: "#123" } }).png().toBuffer());
+    const sent = await m.sendMessage(l, ben, { body: "", pictures: [photo.id], to: cat });
+    expect(await m.getPicture(l, cat, photo.id)).not.toBeNull();
+    expect(await m.getPicture(l, ben, photo.id)).not.toBeNull();
+    expect(await m.getPicture(l, ann, photo.id)).toBeNull();
+
+    // Reading, typing and the list.
+    const room = (await m.privateRoom(l, cat, ben))!;
+    await m.markSeen(room, cat, Math.max(hey, there));
+    expect(await unread(cat)).toMatchObject({ private: 1 });
+    await m.setTyping(room, cat);
+    expect(await m.getChat(room, 50)).toMatchObject({ typing: [cat] });
+    expect((await m.getChat(m.leagueRoom(l), 50)).typing).toEqual([]);
+    expect((await m.getConversations(l, cat))[0]).toMatchObject({ teamId: ben, unread: 1, last: { id: sent, mine: false, text: "Picture" } });
+    await m.markSeen(room, cat, sent);
+    expect(await unread(cat)).toMatchObject({ private: 0 });
+    expect((await m.getChat(room, 50)).seen).toMatchObject({ [cat]: sent });
+    expect((await row(cat)).chatSeen).toBe(0);
+    // Reading the league's chat doesn't clear them.
+    await m.sendMessage(l, cat, { body: "One more", to: ben });
+    await m.markSeen(m.leagueRoom(l), ben, 2 ** 30);
+    expect(await unread(ben)).toEqual({ league: 0, private: 2 });
+
+    // Only whoever it's for is told, whatever everyone else asked to hear about.
+    await m.db.delete(m.pushSubscriptions);
+    for (const u of users) await m.subscribe(u, { endpoint: `https://fcm.googleapis.com/fcm/send/${u}`, keys: { p256dh: "key", auth: "auth" } });
+    await m.setChatAlerts(ann, "all");
+    const heard = async (body: string) => {
+      phones.got = [];
+      await m.alertChat(l, await m.sendMessage(l, ben, { body, to: cat }));
+      return phones.got.map((g) => [g.endpoint.split("/").at(-1), g.title, g.body, g.url]);
+    };
+    expect(await heard("@everyone @ann racing hello")).toEqual([["cat", "ben racing, privately", "@everyone @ann racing hello", `/leagues/${l.id}/chat/private/${ben}`]]);
+    await m.setChatAlerts(cat, "off");
+    expect(await heard("Still there?")).toEqual([]);
+    await m.db.delete(m.pushSubscriptions);
+
+    // It goes when either of them does, and never turns up in the league's chat instead.
+    await m.db.delete(m.teams).where(eq(m.teams.id, cat));
+    expect(await m.privateRoom(l, ben, cat)).toBeNull();
+    expect(await everything(ann)).not.toMatch(/secret|You there|One more|Still there/);
+    expect(await m.getPicture(l, ben, photo.id)).toBeNull();
+    expect(await m.db.$count(m.leagueMessages, eq(m.leagueMessages.privateChatId, room.privateChatId!))).toBe(0);
   });
 
   it("sends chat notifications to whoever asked for them", async () => {
@@ -1012,6 +1097,142 @@ describe.skipIf(!url)("leagues, end to end", () => {
     await inHours(-1);
     expect(await run()).toEqual([]);
   });
+
+  it("posts each race's recap in the chat once, the morning after", async () => {
+    const [third] = await between(20);
+    const { l, team, roster } = await drafted((s) => { s.starters = 1; s.bench = 2; });
+    const stats = (await m.getRaceStats([third.id])).get(third.id)!;
+    const worth = (id: number) => (stats.has(id) ? m.scoreDriver(stats.get(id)!, l.scoring).total : 0);
+    // Everyone runs their worst driver, with the next worst in the garage, so the best is on the bench.
+    const ranked = new Map<string, number[]>();
+    for (const u of users) {
+      const mine = (await roster(u)).sort((a, b) => worth(a) - worth(b));
+      ranked.set(u, mine);
+      await m.db.insert(m.lineups).values({ teamId: team(u), raceId: third.id, starters: mine.slice(0, 1), garage: mine.slice(1, 2) });
+    }
+    await m.settleLeague(l);
+    const due = m.recapDueAt(third);
+    const at = (minutes: number) => new Date(due.getTime() + minutes * 60_000);
+    expect(await m.postRecaps(l, at(-1))).toEqual({ posted: 0 });
+    // Too long ago to be news.
+    expect(await m.postRecaps(l, new Date(third.scheduledAt.getTime() + 6 * 86_400_000))).toEqual({ posted: 0 });
+    const both = await Promise.all([m.postRecaps(l, at(1)), m.postRecaps({ ...l }, at(1))]);
+    expect(both.map((r) => r.posted).sort()).toEqual([0, 1]);
+    expect(await m.postRecaps(l, at(2))).toEqual({ posted: 0 });
+
+    const [post, ...others] = (await m.getMessages(m.leagueRoom(l), 50)).messages.filter((x) => x.recapWeek);
+    expect(others).toEqual([]);
+    expect(post).toMatchObject({ news: true, teamId: null, recapWeek: 3, body: expect.stringContaining(`${third.name} recap.`), pictures: [{ width: 1080, height: 1350 }] });
+    const picture = (await m.getPicture(l, team("ben"), post!.pictures[0]!.id))!;
+    expect(await sharp(picture).metadata()).toMatchObject({ format: "webp", width: 1080, height: 1350 });
+
+    // The bench is as it was that day, whatever has happened to the rosters since.
+    const lost = (u: string) => worth(ranked.get(u)!.at(-1)!) - worth(ranked.get(u)![0]!);
+    const worst = users.reduce((a, b) => (lost(b) > lost(a) ? b : a));
+    const recap = async () => m.getRecap(l, await m.computeLeagueScores(l), await raceRow(third.id));
+    const before = await recap();
+    expect(before.bench).toMatchObject({ teamId: team(worst), from: "bench", sat: { driverId: ranked.get(worst)!.at(-1) }, started: { driverId: ranked.get(worst)![0] } });
+    await m.db.delete(m.rosterDrivers).where(eq(m.rosterDrivers.leagueId, l.id));
+    expect(await recap()).toEqual(before);
+    expect(before.champions).toEqual([]);
+  }, 20_000);
+
+  it("waits until a chop is official, and stops once a chopped league has its winner", async () => {
+    const [third] = await between(26);
+    const made = await league("weekly_starts", (s) => { s.standings = "chopped"; s.starters = 1; });
+    const l = await backdate(made.l.id, 2);
+    const second = (await m.getPointsRaces(1, season)).find((r) => r.week === 2)!;
+    const order = (await m.getEntries(second.id)).map((e) => e.entry.driverId);
+    for (const race of [second, third]) for (const [i, t] of made.teams.entries()) await m.db.insert(m.lineups).values({ teamId: t.id, raceId: race.id, starters: [order[i * 12]!], garage: [] });
+    await m.settleLeague(l);
+    const now = (await m.getLeague(l.id))!;
+    const official = new Date(third.scheduledAt.getTime() + 24 * 3600_000);
+    expect(await m.postRecaps(now, new Date(official.getTime() - 60_000))).toEqual({ posted: 0 });
+    expect(await m.postRecaps(now, new Date(Math.max(official.getTime(), m.recapDueAt(third).getTime()) + 60_000))).toEqual({ posted: 1 });
+    const scores = await m.computeLeagueScores(now);
+    const last = await m.getRecap(now, scores, await raceRow(third.id));
+    expect(scores.chopped!.champion).not.toBeNull();
+    expect(last).toMatchObject({ champions: [scores.chopped!.champion], chopped: [scores.chopped!.teams[1]!.teamId] });
+    // The team that went home after race 2 isn't part of race 3's story.
+    expect(last.scores).toHaveLength(2);
+    expect((await news(l.id)).at(-1)).toContain("won the league!");
+    expect(m.countedRaces(scores).map((r) => r.week)).toEqual([2, 3]);
+  }, 20_000);
+
+  it("brings a league back for the next season and remembers the last one", async () => {
+    await between(100);
+    const { l: made, teams } = await league("season_draft", (s) => { s.standings = "head_to_head"; });
+    await expect(m.bringBack(made)).rejects.toThrow(/isn't over yet/);
+    // Moves the league to last year, with a season of three races that are all done.
+    const [real] = await m.getPointsRaces(1, season);
+    const field = await m.db.select().from(m.raceEntries).where(eq(m.raceEntries.raceId, real!.id));
+    const order = field.sort((a, b) => a.finish! - b.finish!).map((e) => e.driverId);
+    const old = [1, 2, 3].map((week) => ({ ...real!, id: 700_000 + week, season: season - 1, week, name: `Old race ${week}`, scheduledAt: new Date(Date.UTC(season - 1, 5, week * 7)), isPlayoff: false }));
+    await m.db.insert(m.races).values(old);
+    for (const r of old) await m.db.insert(m.raceEntries).values(field.map((e) => ({ ...e, raceId: r.id })));
+    await m.db.update(m.leagues).set({ season: season - 1, startWeek: 1, settings: { ...made.settings, playoffs: undefined as never } }).where(eq(m.leagues.id, made.id));
+    for (const [i, t] of teams.entries()) await m.db.update(m.teams).set({ createdAt: new Date(Date.UTC(season - 1, 0, 1, i)) }).where(eq(m.teams.id, t.id));
+    const [ann, ben] = teams as [Team, Team, Team];
+    // Ann always has the winner, so she wins the league.
+    for (const r of old) for (const [i, t] of teams.entries()) await m.db.insert(m.lineups).values({ teamId: t.id, raceId: r.id, starters: [order[i * 5]!], garage: [] });
+    await m.updateTeam(ben.id, { name: "Ben's best", catchphrase: "Again!", logo: { kind: "picture", upload: await sharp({ create: { width: 90, height: 90, channels: 3, background: "#0f0" } }).png().toBuffer() } });
+    const l = (await m.getLeague(made.id))!;
+    await m.settleLeague(l);
+    expect(await m.whatsNext(l, "ben")).toEqual({ over: true, ready: season, after: null });
+
+    phones.got = [];
+    await m.db.delete(m.pushSubscriptions);
+    for (const u of users) await m.subscribe(u, { endpoint: `https://fcm.googleapis.com/back/${u}`, keys: { p256dh: "x", auth: "y" } });
+    const [id, again] = await Promise.all([m.bringBack(l), m.bringBack({ ...l })]);
+    expect(again).toBe(id);
+    expect(await m.bringBack(l)).toBe(id);
+    expect(phones.got.map((g) => `${g.endpoint.split("/").at(-1)}: ${g.title}`).sort()).toEqual(["ben: season_draft league is back", "cat: season_draft league is back"]);
+    await m.db.delete(m.pushSubscriptions);
+
+    const next = (await m.getLeague(id))!;
+    const upcoming = m.focusRace(await m.getPointsRaces(1, season))!;
+    expect(next).toMatchObject({ season, startWeek: upcoming.week, previousId: l.id, commissionerId: "ann", format: "season_draft", chops: [], maxTeams: l.maxTeams });
+    expect(next.inviteCode).not.toBe(l.inviteCode);
+    expect(next.settings).toEqual({ ...l.settings, playoffs: m.DEFAULT_SETTINGS.season_draft.playoffs });
+    const back = await m.getTeams(id);
+    expect(back.map((t) => [t.userId, t.name, t.catchphrase])).toEqual([["ann", "ann racing", null], ["ben", "Ben's best", "Again!"], ["cat", "cat racing", null]]);
+    expect((await m.getCurrentDraft(next))!).toMatchObject({ status: "scheduled", raceId: null, rounds: 5 });
+    expect((await news(id))[0]).toContain(`back for ${season}`);
+    expect(await m.whatsNext(l, "ben")).toEqual({ over: true, ready: null, after: { id, season, mine: true } });
+    expect(await m.continuedLeagues("ben")).toEqual(new Set([l.id]));
+
+    // Someone who joins later can see who won before, logos included. Strangers can't.
+    await m.db.update(m.leagues).set({ maxTeams: 4 }).where(eq(m.leagues.id, id));
+    await m.db.insert(m.user).values(["gus", "hal"].map((u) => ({ id: u, name: u, email: `${u}@example.com` })));
+    await m.joinLeague("gus", next.inviteCode, "gus racing");
+    expect(await m.whatsNext(l, "hal")).toMatchObject({ after: { mine: false } });
+    expect((await m.getLogo(ben.id, "gus"))?.image.length).toBeGreaterThan(0);
+    expect(await m.getLogo(ben.id, "hal")).toBeNull();
+    const newBen = back.find((t) => t.userId === "ben")!;
+    expect(await m.getLogo(newBen.id, "cat")).not.toBeNull();
+
+    const room = await m.getTrophies(id);
+    expect(room.seasons.map((s) => [s.season.season, s.season.over, s.season.champions])).toEqual([[season, false, []], [season - 1, true, [ann.id]]]);
+    expect(room.records.find((r) => r.key === "titles")).toMatchObject({ value: 1, teamIds: [back[0]!.id] });
+    expect(room.records.find((r) => r.key === "high")).toMatchObject({ teamIds: [ann.id], race: { leagueId: l.id, season: season - 1, week: 1 } });
+    expect(room.records.find((r) => r.key === "streak")).toMatchObject({ value: 3, teamIds: [ann.id] });
+    expect(room.teamOf("ben").id).toBe(newBen.id);
+    const met = m.rivalries(room.seasons.map((s) => s.season)).filter((r) => r.userIds.includes("cat"));
+    expect(met.reduce((n, r) => n + r.won + r.lost + r.tied, 0)).toBeGreaterThan(0);
+    // The old league only knows about its own time.
+    expect((await m.getTrophies(l.id)).seasons).toHaveLength(1);
+
+    // Deleting the old season leaves the new one standing.
+    await m.db.delete(m.leagues).where(eq(m.leagues.id, l.id));
+    expect((await m.getLeague(id))!.previousId).toBeNull();
+    // Nothing published yet.
+    await m.db.update(m.races).set({ season: season + 5 }).where(eq(m.races.season, season - 1));
+    await m.db.update(m.leagues).set({ season: season + 5, startWeek: 1 }).where(eq(m.leagues.id, id));
+    const waiting = (await m.getLeague(id))!;
+    expect(await m.whatsNext(waiting, "ann")).toEqual({ over: true, ready: null, after: null });
+    await expect(m.bringBack(waiting)).rejects.toThrow(/hasn't published/);
+    await m.db.delete(m.races).where(eq(m.races.season, season + 5));
+  }, 20_000);
 
   it("redraws team logos as small pictures that only the league can open", async () => {
     const { teams } = await league("weekly_starts");

@@ -9,7 +9,7 @@ import { encodeMentions, whatItIs, type ChatAlerts } from "@/lib/chat";
 import { getJson } from "@/lib/get-json";
 import type { ChatMessage, ChatPage } from "@/lib/services/chat";
 import { AlertsSheet } from "./alerts";
-import { unreadUrl } from "./chat-link";
+import { conversationsUrl, unreadUrl } from "./chat-link";
 import { Composer, type Context, type Outgoing } from "./composer";
 import { bringIntoView, Message, type ChatTeams } from "./message";
 import { DayName, dayOf } from "./when";
@@ -24,10 +24,12 @@ type Waiting = Outgoing & { at: string; error: string | null };
 const HINT = "chat.knowsOptions";
 const needsHint = () => { try { return window.matchMedia("(pointer: coarse)").matches && !localStorage.getItem(HINT); } catch { return false; } };
 
-export function Chat({ leagueId, myTeamId, isCommissioner, teams, initial, seenBefore, gifs, alerts: savedAlerts, publicKey }: {
-  leagueId: string; myTeamId: string; isCommissioner: boolean; teams: ChatTeams; initial: ChatPage;
+export function Chat({ leagueId, myTeamId, isCommissioner, teams, initial, seenBefore, gifs, alerts: savedAlerts, publicKey, to = null }: {
+  leagueId: string; myTeamId: string; isCommissioner: boolean; /** Whoever can read this: the whole league, or the two in a private conversation. */ teams: ChatTeams; initial: ChatPage;
   /** The last message they'd read before opening this page. */
   seenBefore: number; gifs: boolean; alerts: ChatAlerts; publicKey: string;
+  /** The other team, when this is a private conversation. */
+  to?: string | null;
 }) {
   const mounted = useMounted();
   const [show, setShow] = useState(PAGE);
@@ -48,11 +50,13 @@ export function Chat({ leagueId, myTeamId, isCommissioner, teams, initial, seenB
   const hint = useSyncExternalStore(() => () => {}, needsHint, () => false);
   const { mutate: mutateAny } = useSWRConfig();
   // Asking for one longer page, rather than several, means there are never gaps or messages that have since been deleted.
-  const { data, error: offline, mutate, isValidating } = useSWR<ChatPage>(`/api/leagues/${leagueId}/chat?show=${show}`, getJson, {
+  const { data, error: offline, mutate, isValidating } = useSWR<ChatPage>(`/api/leagues/${leagueId}/chat?show=${show}${to ? `&with=${to}` : ""}`, getJson, {
     fallbackData: show === PAGE ? initial : undefined, keepPreviousData: true, refreshInterval: 4_000,
-    onSuccess: () => void mutateAny(unreadUrl(leagueId), { unread: 0 }, { revalidate: false }),
   });
   const page = data ?? initial;
+  const last = page.messages.at(-1)?.id ?? 0;
+  // Reading or sending a message here changes the counts and the list of conversations.
+  useEffect(() => { for (const url of [unreadUrl(leagueId), conversationsUrl(leagueId)]) void mutateAny(url); }, [last, leagueId, mutateAny]);
 
   // Fills the screen below the league's name, however tall that is, so the box to type in is always in view.
   useLayoutEffect(() => {
@@ -147,7 +151,6 @@ export function Chat({ leagueId, myTeamId, isCommissioner, teams, initial, seenB
     return () => clearTimeout(t);
   }, [error]);
 
-  const last = page.messages.at(-1)?.id ?? 0;
   // The list runs from the bottom up, so scrolling back through it counts down from 0.
   const onScroll = () => { const up = (list.current?.scrollTop ?? 0) < -240; if (up !== (away !== null)) setAway(up ? last : null); };
   const missed = away === null ? 0 : page.messages.filter((m) => m.id > away && m.teamId !== myTeamId).length;
@@ -162,7 +165,7 @@ export function Chat({ leagueId, myTeamId, isCommissioner, teams, initial, seenB
     ...page.messages.map((m) => ({ m })),
     ...waiting.filter((w) => !arrived.has(w.input.key)).map((wait, i) => ({
       wait,
-      m: { id: -1 - i, teamId: myTeamId, news: false, body: encodeMentions(wait.input.body, Object.values(teams)), at: wait.at, key: wait.input.key, edited: false, media: wait.input.media, reply: wait.reply, pictures: wait.pictures, reactions: [] } satisfies ChatMessage,
+      m: { id: -1 - i, teamId: myTeamId, news: false, recapWeek: null, body: encodeMentions(wait.input.body, Object.values(teams)), at: wait.at, key: wait.input.key, edited: false, media: wait.input.media, reply: wait.reply, pictures: wait.pictures, reactions: [] } satisfies ChatMessage,
     })),
   ];
   const line = (text: React.ReactNode, tone: string) => <li className={`mt-4 flex items-center gap-3 text-sm font-semibold ${tone}`}><span className="h-px flex-1 bg-current opacity-30" />{text}<span className="h-px flex-1 bg-current opacity-30" /></li>;
@@ -174,7 +177,7 @@ export function Chat({ leagueId, myTeamId, isCommissioner, teams, initial, seenB
         <div ref={list} onScroll={onScroll} className="flex h-full flex-col-reverse overflow-y-auto overscroll-contain" tabIndex={0} role="log" aria-label="Messages">
           <ol className="mb-auto flex flex-col p-3 pt-0 sm:p-4 sm:pt-0">
             {page.more && <li className="mt-4 text-center"><button type="button" className="btn btn-quiet btn-sm" disabled={isValidating && page.messages.length < show} onClick={() => setShow(show + PAGE)}>Show earlier messages</button></li>}
-            {shown.length === 0 && <li className="mt-4 text-muted">Nobody has said anything yet. Everyone in the league can read and write here.</li>}
+            {shown.length === 0 && <li className="mt-4 text-muted">{to ? `This is between you and ${teams[to]!.manager}. The rest of the league can’t see it, and neither can the commissioner.` : "Nobody has said anything yet. Everyone in the league can read and write here."}</li>}
             {shown.map(({ m, wait }, i) => {
               const before = shown[i - 1]?.m;
               const newDay = !before || dayOf(before.at, mounted) !== dayOf(m.at, mounted);
@@ -188,7 +191,7 @@ export function Chat({ leagueId, myTeamId, isCommissioner, teams, initial, seenB
                     <Unsent m={m} wait={wait} teams={teams} myTeamId={myTeamId} leagueId={leagueId} joined={joined} onRetry={() => void post(wait)} onDiscard={() => setWaiting((now) => now.filter((w) => w !== wait))} />
                   ) : (
                     <Message
-                      message={m} teams={teams} myTeamId={myTeamId} isCommissioner={isCommissioner} leagueId={leagueId} joined={joined} open={open === m.id} lit={lit === m.id} busy={busy}
+                      message={m} teams={teams} myTeamId={myTeamId} isCommissioner={isCommissioner && !to} canWrite={!to} leagueId={leagueId} joined={joined} open={open === m.id} lit={lit === m.id} busy={busy}
                       seenHere={(stops.get(m.id) ?? []).filter((id) => id !== m.teamId)} seenBy={others.filter((id) => id !== m.teamId && (page.seen[id] ?? 0) >= m.id)}
                       setOpen={(on) => toggle(m.id, on)} onReact={(emoji, on) => void react(m, emoji, on)} onReply={() => answer(m)} onJump={goTo} onDelete={() => void remove(m.id)}
                       onEdit={() => { setOpen(null); setContext({ kind: "edit", message: m }); requestAnimationFrame(() => box.current?.focus()); }}
@@ -207,7 +210,7 @@ export function Chat({ leagueId, myTeamId, isCommissioner, teams, initial, seenB
           : typing.length ? `${typing.length > 2 ? "Several people are" : `${typing.join(" and ")} ${typing.length > 1 ? "are" : "is"}`} typing…`
           : hint && page.messages.length > 0 ? "Tap a message to react or reply." : null}
       </p>
-      <Composer leagueId={leagueId} teams={teams} myTeamId={myTeamId} gifs={gifs} alerts={alerts} context={context} box={box} onContext={setContext} onSend={(m) => void post(m)} onEdit={edit} onAlerts={() => setAlertsOpen(true)} />
+      <Composer to={to} leagueId={leagueId} teams={teams} myTeamId={myTeamId} gifs={gifs} alerts={alerts} context={context} box={box} onContext={setContext} onSend={(m) => void post(m)} onEdit={edit} onAlerts={() => setAlertsOpen(true)} />
       {alertsOpen && <AlertsSheet leagueId={leagueId} alerts={alerts} publicKey={publicKey} onChange={setAlerts} onClose={() => setAlertsOpen(false)} />}
     </div>
   );
@@ -219,7 +222,7 @@ function Unsent({ m, wait, teams, myTeamId, leagueId, joined, onRetry, onDiscard
   return (
     <li>
       <ul inert className={wait.error ? "" : "opacity-60"}>
-        <Message message={m} teams={teams} myTeamId={myTeamId} isCommissioner={false} leagueId={leagueId} joined={joined} open={false} lit={false} busy seenHere={[]} seenBy={[]} setOpen={nothing} onReact={nothing} onReply={nothing} onEdit={nothing} onDelete={nothing} onJump={nothing} />
+        <Message message={m} teams={teams} myTeamId={myTeamId} isCommissioner={false} canWrite={false} leagueId={leagueId} joined={joined} open={false} lit={false} busy seenHere={[]} seenBy={[]} setOpen={nothing} onReact={nothing} onReply={nothing} onEdit={nothing} onDelete={nothing} onJump={nothing} />
       </ul>
       <div className="mt-1 flex flex-wrap items-center justify-end gap-2 text-sm">
         {wait.error ? <><span role="alert" className="font-semibold text-stop">Not sent. {wait.error}</span><button type="button" className="btn btn-quiet btn-sm" onClick={onRetry}>Try again</button><button type="button" className="btn btn-quiet btn-sm" onClick={onDiscard}>Discard</button></> : <span className="text-muted">Sending…</span>}

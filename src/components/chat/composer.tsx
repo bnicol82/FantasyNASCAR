@@ -25,8 +25,8 @@ function grow(el: HTMLTextAreaElement | null) {
   el.style.height = `${el.scrollHeight + el.offsetHeight - el.clientHeight}px`;
 }
 
-export function Composer({ leagueId, teams, myTeamId, gifs, alerts, context, box, onContext, onSend, onEdit, onAlerts }: {
-  leagueId: string; teams: ChatTeams; myTeamId: string; gifs: boolean; alerts: ChatAlerts; context: Context; box: RefObject<HTMLTextAreaElement | null>;
+export function Composer({ leagueId, to, teams, myTeamId, gifs, alerts, context, box, onContext, onSend, onEdit, onAlerts }: {
+  leagueId: string; /** The other team, in a private conversation. */ to: string | null; teams: ChatTeams; myTeamId: string; gifs: boolean; alerts: ChatAlerts; context: Context; box: RefObject<HTMLTextAreaElement | null>;
   onContext: (context: Context) => void; onSend: (message: Outgoing) => void; onEdit: (id: number, body: string) => Promise<string | null>; onAlerts: () => void;
 }) {
   const [text, setText] = useState("");
@@ -63,7 +63,7 @@ export function Composer({ leagueId, teams, myTeamId, gifs, alerts, context, box
   };
 
   /* Mentions */
-  const partial = editing ? null : typedMention(text.slice(0, cursor));
+  const partial = editing || to ? null : typedMention(text.slice(0, cursor));
   const people = partial === null || partial === hidden ? [] : [...Object.values(teams).filter((t) => t.id !== myTeamId).map((t) => ({ id: t.id, name: t.name, also: t.manager, team: t })), { id: "all", name: EVERYONE, also: "The whole league", team: null }]
     .filter((x) => [x.name, x.also].some((n) => n.toLowerCase().split(/\s+/).some((_, i, w) => w.slice(i).join(" ").startsWith(partial.toLowerCase())))).slice(0, 6);
   const at = Math.min(chosen, people.length - 1);
@@ -112,7 +112,7 @@ export function Composer({ leagueId, teams, myTeamId, gifs, alerts, context, box
     }
     const pictures = added.flatMap((a) => a.saved ?? []);
     const reply = context?.kind === "reply" ? context.reply : null;
-    onSend({ input: { key: crypto.randomUUID(), body: text.trim(), replyTo: reply?.id ?? null, pictures: pictures.map((p) => p.id), media: media?.item ?? null, search: media?.search || undefined }, pictures, reply });
+    onSend({ input: { key: crypto.randomUUID(), body: text.trim(), replyTo: reply?.id ?? null, pictures: pictures.map((p) => p.id), media: media?.item ?? null, search: media?.search || undefined, to }, pictures, reply });
     if (media) rememberSent(media.item);
     setText(""); setAdded([]); setMedia(null); setError(null); setCursor(0);
     onContext(null);
@@ -134,7 +134,7 @@ export function Composer({ leagueId, teams, myTeamId, gifs, alerts, context, box
     setText(value); setCursor(caret); setChosen(0); setHidden(null);
     if (editing || !value.trim() || Date.now() - lastTyped.current < 4000) return;
     lastTyped.current = Date.now();
-    void fetch(`/api/leagues/${leagueId}/chat/typing`, { method: "POST" }).catch(() => {});
+    void fetch(`/api/leagues/${leagueId}/chat/typing${to ? `?with=${to}` : ""}`, { method: "POST" }).catch(() => {});
   };
   const typeMention = () => {
     const caret = box.current?.selectionStart ?? text.length;
@@ -181,7 +181,7 @@ export function Composer({ leagueId, teams, myTeamId, gifs, alerts, context, box
       <div className="flex items-end gap-2">
         <label className="min-w-0 flex-1"><span className="sr-only">Message</span>
           <textarea
-            ref={box} className="input block max-h-40 resize-none py-2 field-sizing-content" rows={1} maxLength={MESSAGE_LIMIT} placeholder={added.length || media ? "Add a caption" : "Say something to the league"} value={text}
+            ref={box} className="input block max-h-40 resize-none py-2 field-sizing-content" rows={1} maxLength={MESSAGE_LIMIT} placeholder={added.length || media ? "Add a caption" : to ? `Write to ${teams[to]!.manager}` : "Say something to the league"} value={text}
             aria-controls={people.length ? "mention-list" : undefined} aria-autocomplete="list" aria-activedescendant={people.length ? `mention-${at}` : undefined}
             onChange={(e) => onType(e.target.value, e.target.selectionStart)} onSelect={(e) => setCursor(e.currentTarget.selectionStart)} onKeyDown={onKeyDown} onPaste={onPaste}
           />
@@ -193,7 +193,7 @@ export function Composer({ leagueId, teams, myTeamId, gifs, alerts, context, box
         <input ref={file} type="file" accept="image/*" multiple className="sr-only" tabIndex={-1} aria-label="Pictures to add" onChange={(e) => { addPictures([...(e.target.files ?? [])]); e.target.value = ""; }} />
         <button type="button" className={tool} disabled={!!editing || added.length >= MAX_PICTURES} aria-label="Add pictures" title="Add pictures" onClick={() => file.current?.click()}><ImagePlus className="size-5" aria-hidden /></button>
         {gifs && <button type="button" className={tool} disabled={!!editing} aria-label="Add a GIF, meme, clip or sticker" title="GIFs and more" onClick={() => setPicking(true)}><span aria-hidden className="rounded-sm border-2 border-current px-1 text-[0.6875rem] leading-4 font-extrabold">GIF</span></button>}
-        <button type="button" className={tool} disabled={!!editing} aria-label="Mention someone" title="Mention someone" onClick={typeMention}><AtSign className="size-5" aria-hidden /></button>
+        {!to && <button type="button" className={tool} disabled={!!editing} aria-label="Mention someone" title="Mention someone" onClick={typeMention}><AtSign className="size-5" aria-hidden /></button>}
         <button type="button" className={`${tool} ml-auto`} aria-label="Chat notifications" title="Chat notifications" onClick={onAlerts}><Alarm className="size-5" aria-hidden /></button>
       </div>
       {picking && <GifPicker onClose={() => setPicking(false)} onPick={(item, search) => { setMedia({ item, search }); setAdded([]); setPicking(false); requestAnimationFrame(() => box.current?.focus()); }} />}

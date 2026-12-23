@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { and, eq } from "drizzle-orm";
+import { eq, sql } from "drizzle-orm";
 import sharp, { type Sharp } from "sharp";
 import { db, teamLogos, teams } from "@/lib/db";
 import { iconLogo, type TeamIcon } from "@/lib/team-logo";
@@ -38,7 +38,7 @@ export async function updateTeam(teamId: string, input: { name: string; catchphr
   });
 }
 
-/** Only for people in the same league. */
+/** Only for people in the same league, or in a later season of it, where the trophy room shows who won. */
 export async function getLogo(teamId: string, userId: string) {
   const [row] = await db
     .select({ image: teamLogos.image, version: teams.logo, leagueId: teams.leagueId })
@@ -46,6 +46,12 @@ export async function getLogo(teamId: string, userId: string) {
     .innerJoin(teams, eq(teams.id, teamLogos.teamId))
     .where(eq(teamLogos.teamId, teamId));
   if (!row) return null;
-  const [member] = await db.select({ id: teams.id }).from(teams).where(and(eq(teams.leagueId, row.leagueId), eq(teams.userId, userId)));
-  return member ? row : null;
+  const member = await db.execute(sql`
+    with recursive seasons(id) as (
+      select ${row.leagueId}::uuid
+      union
+      select leagues.id from leagues join seasons on leagues.previous_id = seasons.id
+    )
+    select 1 from teams join seasons on teams.league_id = seasons.id where teams.user_id = ${userId} limit 1`);
+  return member.rows.length ? row : null;
 }
