@@ -6,6 +6,7 @@ import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useState } from "react";
 import { authClient } from "@/lib/auth-client";
+import { turnOffPush } from "@/lib/push-client";
 import logo from "../../public/logo.png";
 import { ThemeToggle } from "./theme";
 
@@ -21,6 +22,8 @@ export function Header({ user }: { user: { name: string; email: string } | null 
   const [open, setOpen] = useState(false);
 
   const signOut = async () => {
+    // While we can still say whose reminders these are. A device that won't answer shouldn't keep anyone signed in.
+    await Promise.race([turnOffPush().catch(() => null), new Promise((done) => setTimeout(done, 4000))]);
     await authClient.signOut();
     router.push("/");
     router.refresh();

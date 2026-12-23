@@ -1,6 +1,7 @@
 import { Plus } from "lucide-react";
 import Link from "next/link";
 import { RaceBanner } from "@/components/race-banner";
+import { Reminders } from "@/components/reminders";
 import { LocalTime } from "@/components/time";
 import { getUser } from "@/lib/auth";
 import { TeamBadge } from "@/components/team-badge";
@@ -8,11 +9,13 @@ import { ordinal, plural, points, record } from "@/lib/format";
 import { lineupLocked, lineupPhase } from "@/lib/game/race-window";
 import { describeLeague, FORMAT_INFO, FORMATS, lateRules } from "@/lib/game/settings";
 import { seriesShort } from "@/lib/nascar/series";
-import { db } from "@/lib/db";
 import { getCurrentDraft } from "@/lib/services/drafts";
 import { getMyLeagues } from "@/lib/services/leagues";
+import { countWaiting } from "@/lib/services/moves";
+import { pushKey } from "@/lib/services/push";
 import { currentSeason, focusRace, getPointsRaces } from "@/lib/services/races";
 import { getLeagueScores } from "@/lib/services/scores";
+import { lineupProblem, stillPlaying } from "@/lib/services/todo";
 import { toBanner } from "@/lib/services/view";
 import { standingNote } from "@/lib/standing";
 import { JoinByCode } from "./join-by-code";
@@ -24,7 +27,7 @@ export default async function HomePage() {
   if (!user) return <Landing banner={banner} />;
 
   const mine = await getMyLeagues(user.id);
-  const cards = await Promise.all(mine.map(async (m) => ({ ...m, ...(await leagueStatus(m)) })));
+  const [cards, key] = await Promise.all([Promise.all(mine.map(async (m) => ({ ...m, ...(await leagueStatus(m)) }))), mine.length ? pushKey().catch((e) => void console.error("[push]", e)) : null]);
   return (
     <>
       {banner}
@@ -56,6 +59,7 @@ export default async function HomePage() {
             ))}
           </ul>
         )}
+        {key && <Reminders publicKey={key} />}
         <JoinByCode />
       </div>
     </>
@@ -64,6 +68,7 @@ export default async function HomePage() {
 
 /** What this manager should do next in a league. */
 async function leagueStatus({ league, team }: Awaited<ReturnType<typeof getMyLeagues>>[number]) {
+  const isCommissioner = league.commissionerId === team.userId;
   const base = `/leagues/${league.id}`;
   const { standings } = await getLeagueScores(league.id);
   const me = standings.find((s) => s.teamId === team.id);
@@ -79,8 +84,7 @@ async function leagueStatus({ league, team }: Awaited<ReturnType<typeof getMyLea
     return { ...common, href: `${base}/draft`, status: draft.scheduledAt ? <>Drafts <LocalTime at={draft.scheduledAt.toISOString()} /></> : "Waiting to draft" };
   }
   // Nothing left for these teams to do, so don't nag them about a lineup.
-  if (me?.chop?.state === "out") return { ...common, href: `${base}/standings`, status: `Next race: ${race.name}` };
-  if (race.isPlayoff && me?.playoff && (me.playoff === "missed" || me.playoff.state === "out")) return { ...common, status: `Next race: ${race.name}` };
+  if (!stillPlaying(me, race)) return { ...common, href: me?.chop ? `${base}/standings` : base, status: `Next race: ${race.name}` };
   if (lineupLocked(race, new Date())) return { ...common, urgent: race.status === "live", status: race.status === "live" ? `Live now: ${race.name}` : `${race.name} is about to start` };
   if (league.format === "weekly_draft" && draft?.status === "scheduled" && draft.raceId === race.id) {
     return { ...common, href: `${base}/draft`, status: draft.scheduledAt ? <>Next draft <LocalTime at={draft.scheduledAt.toISOString()} /></> : "Waiting to draft" };
@@ -89,9 +93,11 @@ async function leagueStatus({ league, team }: Awaited<ReturnType<typeof getMyLea
   if (late && lineupPhase(race, true, new Date()) === "late") {
     return { ...common, status: late.changes || late.garageOpen ? `Qualifying has started for ${race.name}. You can still make some changes` : `Lineups are locked for ${race.name}` };
   }
-  const lineup = await db.query.lineups.findFirst({ where: (l, { and, eq }) => and(eq(l.teamId, team.id), eq(l.raceId, race.id)) });
-  const open = league.settings.starters - (lineup?.starters.length ?? 0);
-  if (open > 0) return { ...common, urgent: true, status: lineup ? `${plural(open, "starter spot")} empty for ${race.name}` : `Set your lineup for ${race.name}` };
+  const problem = await lineupProblem(league, team.id, race);
+  if (problem) return { ...common, urgent: true, status: problem };
+  const waiting = await countWaiting(league, team.id, isCommissioner);
+  if (waiting.offers) return { ...common, urgent: true, href: `${base}/drivers/moves`, status: waiting.offers === 1 ? "You have a trade offer" : `You have ${waiting.offers} trade offers` };
+  if (waiting.approvals) return { ...common, urgent: true, href: `${base}/drivers/moves`, status: `${plural(waiting.approvals, "trade")} waiting for your approval` };
   return { ...common, status: `Lineup set for ${race.name}` };
 }
 

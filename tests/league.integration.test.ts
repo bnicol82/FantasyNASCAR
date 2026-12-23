@@ -2,8 +2,18 @@ import { and, eq, sql } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/node-postgres";
 import { migrate } from "drizzle-orm/node-postgres/migrator";
 import { Client } from "pg";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { createSim } from "../scripts/sim/feed";
+
+/** Stands in for Apple's, Google's and Mozilla's servers. */
+const phones = vi.hoisted(() => ({ got: [] as { endpoint: string; title: string; body: string; url: string }[], status: 201 }));
+vi.mock("web-push", async (original) => ({
+  ...(await original<typeof import("web-push")>()),
+  sendNotification: async (to: { endpoint: string }, payload: string) => {
+    if (phones.status !== 201) throw Object.assign(new Error("refused"), { statusCode: phones.status });
+    phones.got.push({ endpoint: to.endpoint, ...JSON.parse(payload) });
+  },
+}));
 
 /**
  * Plays whole leagues against a real Postgres and the simulated feed. Set TEST_DATABASE_URL to a throwaway
@@ -22,13 +32,15 @@ describe.skipIf(!url)("leagues, end to end", () => {
   let nextRace: { id: number; week: number | null };
 
   async function load() {
-    const [dbm, sync, leagues, drafts, lineups, scores, races, settings, scoring, starts, driver, news, odds, live, matchups, fullTime, teams, window] = await Promise.all([
+    const [dbm, sync, leagues, drafts, lineups, scores, races, settings, scoring, starts, driver, news, odds, live, matchups, fullTime, teams, window, rosters, moves, waivers, chat, commissioner, reminders, chops, todo, push] = await Promise.all([
       import("@/lib/db"), import("@/lib/nascar/sync"), import("@/lib/services/leagues"), import("@/lib/services/drafts"),
       import("@/lib/services/lineups"), import("@/lib/services/scores"), import("@/lib/services/races"), import("@/lib/game/settings"), import("@/lib/game/scoring"),
       import("@/lib/services/starts"), import("@/lib/services/drivers"), import("@/lib/services/news"), import("@/lib/services/odds"),
       import("@/lib/services/live"), import("@/lib/services/matchups"), import("@/lib/services/full-time"), import("@/lib/services/teams"), import("@/lib/game/race-window"),
+      import("@/lib/services/rosters"), import("@/lib/services/moves"), import("@/lib/services/waivers"), import("@/lib/services/chat"), import("@/lib/services/commissioner"),
+      import("@/lib/services/reminders"), import("@/lib/services/chops"), import("@/lib/services/todo"), import("@/lib/services/push"),
     ]);
-    return { ...dbm, ...sync, ...leagues, ...drafts, ...lineups, ...scores, ...races, ...settings, ...scoring, ...starts, ...driver, ...news, ...odds, ...live, ...matchups, ...fullTime, ...teams, ...window };
+    return { ...dbm, ...sync, ...leagues, ...drafts, ...lineups, ...scores, ...races, ...settings, ...scoring, ...starts, ...driver, ...news, ...odds, ...live, ...matchups, ...fullTime, ...teams, ...window, ...rosters, ...moves, ...waivers, ...chat, ...commissioner, ...reminders, ...chops, ...todo, ...push };
   }
 
   beforeAll(async () => {
@@ -168,7 +180,7 @@ describe.skipIf(!url)("leagues, end to end", () => {
     const locking = { ...l, settings: { ...l.settings, lineupLock: { at: "qualifying" as const, changes: 0, from: "any" as const, garageOpen: false } } };
     const spare = (await m.draftPool(l, null)).at(-1)!;
     await m.db.update(m.races).set({ qualifyingAt: sql`now() - interval '1 minute'` }).where(eq(m.races.id, nextRace.id));
-    await expect(m.addDrop(locking, team("cat"), spare, null)).rejects.toThrow(/closed from the start of qualifying/);
+    await expect(m.addDrop(locking, team("cat"), spare, null)).rejects.toThrow(/between the start of qualifying/);
     await m.db.update(m.races).set({ qualifyingAt: null }).where(eq(m.races.id, nextRace.id));
     await expect(m.addDrop(locking, team("cat"), spare, null)).rejects.toThrow(/full/);
   });
@@ -583,6 +595,315 @@ describe.skipIf(!url)("leagues, end to end", () => {
     expect(view.teams.every((t) => t.counts)).toBe(true);
     expect(teams).toHaveLength(3);
     await m.syncSchedule(season);
+  });
+
+  /** A season draft league that has picked its teams, and no longer cares about races before week 3. */
+  const drafted = async (tweak: Parameters<typeof league>[1] = () => {}, startWeek = 3) => {
+    const made = await league("season_draft", tweak);
+    const l = await backdate(made.l.id, startWeek);
+    const d = await m.startDraft(l, (await m.getCurrentDraft(l))!);
+    await m.tickDraft(l, d, new Date(Date.now() + 86_400_000));
+    const roster = async (u: string) => (await m.getRosters(l.id)).filter((r) => r.teamId === made.team(u)).map((r) => r.driverId);
+    return { ...made, l, roster };
+  };
+  const news = async (leagueId: string) => (await m.getMessages(leagueId, 50)).messages.filter((x) => x.news).map((x) => x.body);
+  /** Puts the schedule back, then makes week 3 the last race and gives everyone `days` until week 4. */
+  const between = async (hoursAgo: number, days = 3) => {
+    await m.syncSchedule(season);
+    const [third, fourth] = (await m.getPointsRaces(1, season)).filter((r) => r.week === 3 || r.week === 4) as [Race, Race];
+    await m.db.update(m.races).set({ status: "final", scheduledAt: new Date(Date.now() - hoursAgo * 3600_000) }).where(eq(m.races.id, third.id));
+    await m.db.update(m.races).set({ status: "scheduled", lineupsSeen: false, qualifyingAt: null, scheduledAt: new Date(Date.now() + days * 86_400_000) }).where(eq(m.races.id, fourth.id));
+    return [await raceRow(third.id), await raceRow(fourth.id)] as const;
+  };
+
+  it("runs a league chat with unread counts, limits and news nobody can delete", async () => {
+    const { l, team } = await league("weekly_starts");
+    const other = await league("weekly_starts", () => {}, ["ben", "cat"]);
+    const [ann, ben] = [team("ann"), team("ben")];
+    const read = async () => (await m.getMessages(l.id, 50)).messages;
+    const unread = async (id: string) => m.countUnread((await m.getTeams(l.id)).find((t) => t.id === id)!);
+    await m.sendMessage(l, ann, "Good luck");
+    await m.sendMessage(l, ben, "You'll need it");
+    expect((await read()).map((x) => x.body)).toEqual(["Good luck", "You'll need it"]);
+    expect([await unread(ann), await unread(ben)]).toEqual([1, 0]);
+    await m.postNews(m.db, l.id, "Something happened.");
+    expect([await unread(ann), await unread(ben)]).toEqual([2, 1]);
+    const [first, second, announced] = (await read()).map((x) => x.id) as [number, number, number];
+    await m.markSeen(ann, announced);
+    await m.markSeen(ann, first);
+    expect(await unread(ann)).toBe(0);
+    expect((await m.getMessages(l.id, 2))).toMatchObject({ more: true, messages: [{ id: second }, { id: announced }] });
+
+    await expect(m.deleteMessage(l, ben, false, first)).rejects.toThrow(/can't be deleted/);
+    await expect(m.deleteMessage(l, ann, true, announced)).rejects.toThrow(/can't be deleted/);
+    // Being commissioner of one league means nothing in another.
+    await expect(m.deleteMessage(other.l, other.team("ben"), true, first)).rejects.toThrow(/can't be deleted/);
+    await m.deleteMessage(l, ann, true, second);
+    await m.deleteMessage(l, ann, false, first);
+    expect((await read()).map((x) => x.id)).toEqual([announced]);
+
+    const burst = await Promise.allSettled(Array.from({ length: 14 }, (_, i) => m.sendMessage(l, team("cat"), String(i))));
+    expect(burst.filter((r) => r.status === "fulfilled")).toHaveLength(10);
+    // What was said before someone joined isn't new to them, and messages outlive the team that wrote them.
+    await m.db.update(m.teams).set({ createdAt: new Date() }).where(eq(m.teams.id, ben));
+    expect(await unread(ben)).toBe(0);
+    await m.db.delete(m.teams).where(eq(m.teams.id, team("cat")));
+    expect((await read()).filter((x) => !x.news).every((x) => x.teamId === null)).toBe(true);
+  });
+
+  it("trades drivers between teams, with the commissioner's approval", async () => {
+    await between(100);
+    const { l, team, roster } = await drafted();
+    const [ann, ben, cat] = [team("ann"), team("ben"), team("cat")];
+    const nextUp = (await m.getPointsRaces(1, season)).find((r) => r.week === 4)!;
+    const [b, c] = [await roster("ben"), await roster("cat")];
+    const offer = (from: string, to: string, gives: number[], gets: number[]) => m.offerTrade(l, from, { toTeamId: to, gives, gets, note: null });
+    const latest = async (teamId: string) => (await m.getTrades(l, teamId))[0];
+    await expect(offer(ben, cat, [b[0]!], [c[0]!, c[1]!])).rejects.toThrow(/would have 6 drivers/);
+    await expect(offer(ben, cat, [c[0]!], [c[1]!])).rejects.toThrow(/isn't on ben racing/);
+    await expect(offer(ben, crypto.randomUUID(), [b[0]!], [c[0]!])).rejects.toThrow(/isn't in this league/);
+
+    await m.saveLineup(l, ben, nextUp.id, { starters: [b[0]!, b[1]!], garage: [] });
+    await m.saveLineup(l, cat, nextUp.id, { starters: [c[0]!, c[1]!], garage: [] });
+    await offer(ben, cat, [b[0]!], [c[0]!]);
+    const deal = (await latest(cat))!;
+    // Nobody outside the two teams knows about an offer, and only the right one can act on it.
+    expect(await m.getTrades(l, ann)).toEqual([]);
+    await expect(m.answerTrade(l, ann, deal.id, true)).rejects.toThrow(/Only the team/);
+    await expect(m.answerTrade(l, ben, deal.id, true)).rejects.toThrow(/Only the team/);
+    await expect(m.reviewTrade(l, deal.id, true)).rejects.toThrow(/isn't waiting/);
+    expect(await m.countWaiting(l, cat, false)).toEqual({ offers: 1, approvals: 0 });
+    await m.answerTrade(l, cat, deal.id, true);
+    expect(await m.countWaiting(l, ann, true)).toEqual({ offers: 0, approvals: 1 });
+    expect(await roster("ben")).toContain(b[0]);
+    await expect(m.cancelTrade(l, ben, deal.id)).rejects.toThrow(/isn't open/);
+
+    // Approved twice at once, it happens once.
+    const twice = await Promise.allSettled([m.reviewTrade(l, deal.id, true), m.reviewTrade(l, deal.id, true)]);
+    expect(twice.filter((r) => r.status === "fulfilled")).toHaveLength(1);
+    expect(await roster("ben")).toEqual(expect.arrayContaining([c[0], b[1]]));
+    expect(await roster("cat")).toEqual(expect.arrayContaining([b[0], c[1]]));
+    expect((await lineupOf(ben, nextUp.id))!.starters).toEqual([b[1]]);
+    expect((await lineupOf(cat, nextUp.id))!.starters).toEqual([c[1]]);
+    expect((await latest(ann))!.status).toBe("done");
+    expect(await news(l.id)).toHaveLength(1);
+
+    // The commissioner's own trades don't wait. One of the drivers was in another offer, which can't happen now.
+    const a = await roster("ann");
+    await offer(ben, cat, [b[1]!], [c[1]!]);
+    await offer(ben, ann, [b[1]!], [a[0]!]);
+    await m.answerTrade(l, ann, (await latest(ann))!.id, true);
+    expect(await roster("ann")).toContain(b[1]);
+    expect((await m.getTrades(l, cat)).filter((t) => t.status === "open")).toEqual([]);
+    expect((await m.getTrades(l, cat)).map((t) => t.status).sort()).toEqual(["done", "done", "void"]);
+
+    // Two deals for the same driver, answered together: the first one wins.
+    const [b2, a2, c2] = [await roster("ben"), await roster("ann"), await roster("cat")];
+    const quick = { ...l, settings: { ...l.settings, trades: { enabled: true, review: "none" as const, deadline: "none" as const } } };
+    await offer(ben, ann, [b2[0]!], [a2[0]!]);
+    await offer(ben, cat, [b2[0]!], [c2[0]!]);
+    const [toAnn, toCat] = [(await m.getTrades(l, ann)).find((t) => t.status === "open")!, (await m.getTrades(l, cat)).find((t) => t.status === "open")!];
+    const both = await Promise.allSettled([m.answerTrade(quick, ann, toAnn.id, true), m.answerTrade(quick, cat, toCat.id, true)]);
+    expect(both.filter((r) => r.status === "fulfilled")).toHaveLength(1);
+    for (const u of users) expect(await roster(u)).toHaveLength(5);
+
+    // Dropping a driver calls off any trade they were in.
+    const b3 = await roster("ben");
+    await offer(ben, cat, [b3[0]!], [(await roster("cat"))[0]!]);
+    await m.addDrop(l, ben, null, b3[0]!);
+    expect((await m.getTrades(l, ben)).some((t) => t.status === "open")).toBe(false);
+    await expect(offer(ben, cat, [b3[0]!], [(await roster("cat"))[0]!])).rejects.toThrow(/isn't on ben racing/);
+    const off = { ...l, settings: { ...l.settings, trades: { ...l.settings.trades, enabled: false } } };
+    await expect(m.offerTrade(off, ben, { toTeamId: cat, gives: [b3[1]!], gets: [c2[1]!], note: null })).rejects.toThrow(/doesn't allow trades/);
+    const late = { ...l, settings: { ...l.settings, lineupLock: { at: "qualifying" as const, changes: 0, from: "any" as const, garageOpen: false } } };
+    await m.offerTrade(late, ben, { toTeamId: ann, gives: [b3[1]!], gets: [(await roster("ann"))[0]!], note: null });
+    await m.db.update(m.races).set({ qualifyingAt: sql`now() - interval '1 minute'` }).where(eq(m.races.id, nextUp.id));
+    await expect(m.answerTrade(late, ann, (await latest(ann))!.id, true)).rejects.toThrow(/between the start of qualifying/);
+    await m.db.update(m.races).set({ qualifyingAt: null }).where(eq(m.races.id, nextUp.id));
+  });
+
+  it("holds free agents for sealed bids after a race, then opens them all together", async () => {
+    // A day of the week whose noon in New York has already gone by, two days ago.
+    const day = new Date(new Date(Date.now() - 2 * 86_400_000).toLocaleString("en-US", { timeZone: "America/New_York" })).getDay();
+    await between(1);
+    const { l, team, teams, roster } = await drafted((s) => { s.waivers = { bids: true, budget: 50, day }; });
+    const [ann, ben, cat] = [team("ann"), team("ben"), team("cat")];
+    const taken = new Set((await m.getRosters(l.id)).map((r) => r.driverId));
+    const free = (await m.draftPool(l, null)).filter((d) => !taken.has(d)) as [number, number, number, number];
+    const [a, b, c] = [await roster("ann"), await roster("ben"), await roster("cat")];
+    const bid = (teamId: string, driverId: number, amount: number, dropId: number | null) => m.placeBid(l, teamId, { driverId, amount, dropId });
+    expect((await m.getWaiverClock(l))!.state).toBe("bids");
+    await expect(m.addDrop(l, ann, free[0], a[0]!)).rejects.toThrow(/held for bids/);
+    await expect(bid(ann, free[0], 51, a[0]!)).rejects.toThrow(/\$50 left/);
+    await expect(bid(ann, free[0], 5, null)).rejects.toThrow(/roster is full/);
+    await expect(bid(ann, free[0], 5, b[0]!)).rejects.toThrow(/isn't on your team/);
+    await expect(bid(ann, b[0]!, 5, a[0]!)).rejects.toThrow(/already has/);
+
+    await bid(ann, free[0], 10, a[0]!);
+    await bid(ann, free[0], 30, a[0]!); // Replaces the first.
+    await bid(ann, free[1], 25, a[1]!); // Only $20 will be left.
+    await bid(ben, free[0], 29, b[0]!);
+    await bid(ben, free[1], 1, b[0]!);
+    await bid(cat, free[2], 0, c[0]!);
+    await bid(cat, free[3], 3, c[1]!);
+    expect(await m.getMyBids(ann)).toMatchObject([{ driverId: free[0], amount: 30 }, { driverId: free[1], amount: 25 }]);
+    const [toCancel] = (await m.getMyBids(cat)).filter((x) => x.driverId === free[3]);
+    await expect(m.cancelBid(l, ben, toCancel!.id)).rejects.toThrow(/already been opened/);
+    await m.cancelBid(l, cat, toCancel!.id);
+    // Nothing readable is stored, and nothing is published.
+    const stored = (await m.db.execute(sql`select bid::text as bid from waiver_bids where league_id = ${l.id}`)).rows as { bid: string }[];
+    expect(stored).toHaveLength(5);
+    expect(new Set(stored.map((r) => r.bid.length)).size).toBe(1);
+    expect(stored.every((r) => r.bid.startsWith('"sealed:'))).toBe(true);
+    await m.settleWaivers(l);
+    expect(await m.getOpenedBids(l.id)).toBeNull();
+
+    // Five days on, with noon on bid day behind us.
+    await between(6 * 24);
+    await m.db.update(m.waiverBids).set({ createdAt: sql`now() - interval '5 days'` }).where(eq(m.waiverBids.leagueId, l.id));
+    await Promise.all([m.settleWaivers(l), m.settleWaivers(l), m.settleWaivers({ ...l })]);
+    const result = (await m.getOpenedBids(l.id))!;
+    expect(result.bids.map((x) => [x.teamId, x.driverId, x.amount, x.outcome])).toEqual([[ann, free[0], 30, "won"], [ben, free[0], 29, "outbid"], [ann, free[1], 25, "budget"], [ben, free[1], 1, "won"], [cat, free[2], 0, "won"]]);
+    expect(await roster("ann")).toEqual(expect.arrayContaining([free[0], ...a.slice(1)]));
+    expect(await roster("ben")).toEqual(expect.arrayContaining([free[1], ...b.slice(1)]));
+    for (const t of teams) expect((await m.getRosters(l.id)).filter((r) => r.teamId === t.id)).toHaveLength(5);
+    expect(Object.fromEntries(await m.getBudgets(l))).toEqual({ [ann]: 20, [ben]: 49, [cat]: 50 });
+    expect(await news(l.id)).toEqual([expect.stringMatching(/^Bids were opened\. ann racing got .+ for \$30 and dropped .+ ben racing got .+ for \$1 .+ cat racing got .+ for \$0 /)]);
+    // Whoever is left is free to add until the next race.
+    expect((await m.getWaiverClock(l))!.state).toBe("open");
+    await expect(bid(ann, free[3], 1, a[1]!)).rejects.toThrow(/right away/);
+    await m.addDrop(l, ann, free[3], a[1]!);
+    expect(await roster("ann")).toContain(free[3]);
+  });
+
+  it("throws out a chopped team's bids and trades, and puts its drivers up for bids", async () => {
+    await between(100);
+    const { l, team, roster } = await drafted((s) => { s.standings = "chopped"; s.waivers = { bids: true, budget: 100, day: 3 }; });
+    const third = (await m.getPointsRaces(1, season)).find((r) => r.week === 3)!;
+    const [ann, ben, cat] = [team("ann"), team("ben"), team("cat")];
+    const theirs = await roster("cat");
+    // Cat runs nobody, so cat goes.
+    for (const u of ["ann", "ben"]) await m.db.insert(m.lineups).values({ teamId: team(u), raceId: third.id, starters: await roster(u), garage: [] }).onConflictDoUpdate({ target: [m.lineups.teamId, m.lineups.raceId], set: { starters: await roster(u) } });
+    await m.db.insert(m.lineups).values({ teamId: cat, raceId: third.id, starters: [], garage: [] }).onConflictDoUpdate({ target: [m.lineups.teamId, m.lineups.raceId], set: { starters: [], garage: [] } });
+    await m.db.insert(m.waiverBids).values({ leagueId: l.id, teamId: cat, bid: { driverId: 1, dropId: null, amount: 1 } });
+    await m.db.insert(m.trades).values({ leagueId: l.id, fromTeamId: ben, toTeamId: cat, gives: [(await roster("ben"))[0]!], gets: [theirs[0]!] });
+    await m.settleChops((await m.getLeague(l.id))!);
+    const now = (await m.getLeague(l.id))!;
+    expect(now.chops).toEqual([{ raceId: third.id, teams: [cat] }]);
+    expect(await m.getMyBids(cat)).toEqual([]);
+    expect((await m.getTrades(now, ben)).map((t) => t.status)).toEqual(["void"]);
+    await expect(m.offerTrade(now, ann, { toTeamId: cat, gives: [(await roster("ann"))[0]!], gets: [theirs[0]!], note: null })).rejects.toThrow(/chopped can't trade/);
+    await expect(m.placeBid(now, cat, { driverId: theirs[0]!, dropId: null, amount: 1 })).rejects.toThrow(/been chopped/);
+    // Put the race back an hour, so its bids haven't been opened yet.
+    await between(1);
+    await m.placeBid(now, ann, { driverId: theirs[0]!, dropId: (await roster("ann"))[0]!, amount: 40 });
+    expect(await m.getMyBids(ann)).toHaveLength(1);
+  });
+
+  it("lets the commissioner correct a lineup or a score, in the open", async () => {
+    const [third, fourth] = await between(100);
+    const made = await league("weekly_starts", (s) => { s.startCap = { ...s.startCap, enabled: true, max: 1, fullTime: 0 }; });
+    const l = await backdate(made.l.id, 3);
+    const [ann, ben] = [made.team("ann"), made.team("ben")];
+    const field = (await m.getEntries(third.id)).map((e) => e.entry.driverId);
+    const [x, y, z] = field as [number, number, number];
+    await m.db.insert(m.lineups).values({ teamId: ann, raceId: third.id, starters: [x], garage: [] });
+    // Ben is saving Y for the next race, which is nobody else's business.
+    await m.saveLineup(l, ben, fourth.id, { starters: [y], garage: [] });
+    const worth = async (d: number) => m.scoreDriver((await m.getRaceStats([third.id])).get(third.id)!.get(d)!, l.scoring).total;
+    const points = async (id: string) => (await m.computeLeagueScores(l)).byRace.get(third.id)?.get(id)?.points;
+
+    expect(await points(ann)).toBe(await worth(x));
+    await m.fixLineup(l, ann, third.id, { starters: [y, z], garage: [] }, "The site was down");
+    expect(await points(ann)).toBeCloseTo((await worth(y)) + (await worth(z)));
+    // Ben never set one. Using Y here spends the only start, so it quietly comes out of the later lineup.
+    await m.fixLineup(l, ben, third.id, { starters: [y], garage: [] }, "Texted me before the race");
+    expect(await points(ben)).toBeCloseTo(await worth(y));
+    expect((await lineupOf(ben, fourth.id))!.starters).toEqual([]);
+    await expect(m.fixLineup(l, ben, fourth.id, { starters: [z], garage: [] }, "Too early")).rejects.toThrow(/once it has started/);
+    await expect(m.fixLineup(l, ben, third.id, { starters: field.slice(0, 6), garage: [] }, "Too many")).rejects.toThrow(/^Teams can start 5 drivers/);
+    await expect(m.fixLineup(l, ben, third.id, { starters: [999_999], garage: [] }, "Who?")).rejects.toThrow(/isn't available for this race/);
+    await expect(m.fixLineup(made.l, crypto.randomUUID(), third.id, { starters: [], garage: [] }, "Who?")).rejects.toThrow();
+
+    const cat = made.team("cat");
+    expect(await points(cat)).toBeUndefined();
+    await m.adjustScore(l, cat, third.id, 12.5, "Welcome present");
+    await m.adjustScore(l, cat, third.id, -2, "Too generous");
+    expect(await points(cat)).toBe(10.5);
+    expect((await m.computeLeagueScores(l)).standings.find((s) => s.teamId === cat)!.points).toBe(10.5);
+    expect((await m.getRaceView(l, await raceRow(third.id), ann)).teams.find((t) => t.teamId === cat)!.adjustments).toEqual([{ points: 12.5, reason: "Welcome present" }, { points: -2, reason: "Too generous" }]);
+    await expect(m.adjustScore(l, cat, fourth.id, 5, "Early")).rejects.toThrow(/once it has started/);
+    const { adjustments } = await m.getFix(l, cat, await raceRow(third.id));
+    const elsewhere = await league("weekly_starts");
+    await expect(m.undoAdjustment(elsewhere.l, adjustments[0]!.id)).rejects.toThrow(/already gone/);
+    await m.undoAdjustment(l, adjustments[0]!.id);
+    expect(await points(cat)).toBe(-2);
+    const posted = await news(l.id);
+    expect(posted).toHaveLength(5);
+    expect(posted[0]).toMatch(/^The commissioner changed ann racing's lineup for .+ Reason: The site was down$/);
+    expect(posted.join()).not.toContain(fourth.name);
+  });
+
+  it("only corrects drafted lineups with drivers nobody else ran", async () => {
+    const [third] = await between(100);
+    const { l, team, roster } = await drafted();
+    await m.settleLeague(l);
+    const [a, b] = [await roster("ann"), await roster("ben")];
+    const ran = (await lineupOf(team("ben"), third.id))!.starters;
+    await expect(m.fixLineup(l, team("ann"), third.id, { starters: [ran[0]!], garage: [] }, "Mine really")).rejects.toThrow(/isn't available for this race/);
+    await m.fixLineup(l, team("ann"), third.id, { starters: a.slice(-1), garage: [] }, "Swapped back");
+    expect(await lineupOf(team("ann"), third.id)).toMatchObject({ starters: a.slice(-1), auto: false });
+    expect((await m.getFix(l, team("ann"), third)).owned.sort()).toEqual([...a].sort());
+    expect(b).toHaveLength(5);
+  });
+
+  it("reminds managers whose lineup isn't ready, once a day before and once near the lock", async () => {
+    const [, fourth] = await between(100);
+    const one = await league("weekly_starts");
+    const two = await league("weekly_starts", () => {}, ["ben", "ann"]);
+    const [l, l2] = [await backdate(one.l.id, 3), await backdate(two.l.id, 3)];
+    // Everyone else's leagues from the tests above would be reminded too.
+    await m.db.delete(m.teams).where(sql`${m.teams.leagueId} not in (${l.id}, ${l2.id})`);
+    const at = (u: string) => `https://fcm.googleapis.com/fcm/send/${u}`;
+    const device = (u: string) => ({ endpoint: at(u), keys: { p256dh: "key", auth: "auth" } });
+    await expect(m.subscribe("ann", { ...device("ann"), endpoint: "https://example.com/internal" })).rejects.toThrow(/aren't supported/);
+    await m.subscribe("ann", device("ann"));
+    await m.subscribe("ben", device("ben"));
+    const inHours = async (h: number) => { await m.db.update(m.races).set({ scheduledAt: new Date(Date.now() + h * 3600_000) }).where(eq(m.races.id, fourth.id)); };
+    const run = async () => { phones.got = []; await m.sendReminders(); return phones.got.map((g) => `${g.endpoint.split("/").at(-1)}: ${g.title}. ${g.body}`).sort(); };
+
+    await inHours(30);
+    expect(await run()).toEqual([]);
+    await inHours(20);
+    const field = (await m.getEntries(fourth.id)).map((e) => e.entry.driverId);
+    await m.saveLineup(l, one.team("ann"), fourth.id, { starters: field.slice(0, 5), garage: [] });
+    await m.saveLineup(l2, two.team("ann"), fourth.id, { starters: field.slice(0, 3), garage: [] });
+    // Ann is set in one league and two short in the other. Ben hasn't started in either. Cat has no device.
+    expect(await run()).toEqual([
+      `ann: 2 starter spots empty for ${fourth.name}. weekly_starts league: lineups lock in about 20 hours.`,
+      `ben: Set your lineup for ${fourth.name}. weekly_starts league and 1 other league: lineups lock in about 20 hours.`,
+    ]);
+    expect(await run()).toEqual([]);
+
+    await inHours(2.6);
+    await m.saveLineup(l2, two.team("ann"), fourth.id, { starters: field.slice(0, 5), garage: [] });
+    // A service that's down is tried again next time, but a phone that has gone is forgotten.
+    phones.status = 500;
+    expect(await run()).toEqual([]);
+    phones.status = 201;
+    expect(await run()).toEqual([`ben: Set your lineup for ${fourth.name}. weekly_starts league and 1 other league: lineups lock in about 3 hours.`]);
+    phones.status = 410;
+    await m.notify(["ben"], { title: "x", body: "x", url: "/", tag: "x" });
+    phones.status = 201;
+    expect(await m.db.$count(m.pushSubscriptions)).toBe(1);
+    // Someone else signs in on Ann's phone, so it's theirs now.
+    await m.subscribe("cat", device("ann"));
+    expect((await m.db.select().from(m.pushSubscriptions)).map((s) => s.userId)).toEqual(["cat"]);
+    // The key is made once and kept sealed.
+    const [key] = await m.db.select().from(m.appKeys);
+    expect(key!.privateKey).toMatch(/^sealed:/);
+    await inHours(-1);
+    expect(await run()).toEqual([]);
   });
 
   it("redraws team logos as small pictures that only the league can open", async () => {

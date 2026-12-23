@@ -1,6 +1,8 @@
 import type { Metadata } from "next";
+import { Gavel } from "lucide-react";
+import Link from "next/link";
 import { duration, plural, points } from "@/lib/format";
-import { CHAMPIONSHIP_INFO, chopRules, describeLate, FORMAT_INFO, fullTimeSlots, garageSlots, isHeadToHead, isOpenPool, lateRules, playoffRules, STANDINGS_INFO } from "@/lib/game/settings";
+import { BID_DAYS, bidRules, CHAMPIONSHIP_INFO, chopRules, describeLate, FORMAT_INFO, fullTimeSlots, garageSlots, isHeadToHead, isOpenPool, lateRules, playoffRules, STANDINGS_INFO, tradeRules } from "@/lib/game/settings";
 import { ScoringSummary } from "@/components/rules-fields";
 import { db } from "@/lib/db";
 import { getFullTime } from "@/lib/services/full-time";
@@ -16,6 +18,8 @@ export default async function SettingsPage({ params }: { params: Promise<{ id: s
   const playoffs = playoffRules(s);
   const late = lateRules(s);
   const chopping = chopRules(s);
+  const bids = bidRules(league.format, s);
+  const trading = tradeRules(league.format, s);
   const [fullTime, pool, locked, draft] = await Promise.all([
     getFullTime(league, team.id),
     getDriverPool(league.seriesId, league.season),
@@ -37,7 +41,9 @@ export default async function SettingsPage({ params }: { params: Promise<{ id: s
     ["Garage", slots ? `${plural(slots, "driver")}, swaps close when stage 3 starts` : "Not used"],
     ["Lineups lock", late ? "When qualifying starts" : "When the race starts"],
     ...(late ? ([["After qualifying starts", describeLate(late)]] as [string, string][]) : []),
-    ...(league.format === "season_draft" ? ([["Bench", String(s.bench)], ["Free agents", s.freeAgents ? (late ? "Open, except between qualifying and the race" : "Open all season") : "Not allowed"]] as [string, string][]) : []),
+    ...(league.format === "season_draft" ? ([["Bench", String(s.bench)], ["Free agents", !s.freeAgents ? "Not allowed" : bids ? "Highest bid" : late ? "Open, except between qualifying and the race" : "Open all season"],
+      ...(bids ? [["Bids", `$${points(bids.budget)} per team, opened ${BID_DAYS[bids.day as keyof typeof BID_DAYS]}s at noon Eastern`]] : []),
+      ["Trades", !trading ? "Not allowed" : `${trading.review === "commissioner" ? "Need the commissioner's approval" : "Go through right away"}${trading.deadline === "playoffs" ? ", until the playoffs" : ""}`]] as [string, string][]) : []),
     ...(league.format === "one_and_done" ? ([["Starts per driver", "One all season"]] as [string, string][]) : []),
     ...(league.format === "weekly_starts" ? ([["Starts per driver", s.startCap.enabled ? `${s.startCap.max}${s.startCap.resetForPlayoffs ? ", reset for the postseason" : " for the season"}` : "Unlimited"], ...(s.startCap.enabled ? [["Full-time drivers", fullTimeSlots(s) ? `${fullTimeSlots(s)} per team` : "None"]] : [])] as [string, string][]) : []),
     ...(league.format === "weekly_draft" ? ([["Draft opens", `${plural(s.draft.hoursBeforeRace, "hour")} before ${late ? "qualifying" : "each race"}`], ["Draft order", { random: "Random", rotate: "Rotates each week", reverse_standings: "Last place picks first" }[s.draft.order]]] as [string, string][]) : []),
@@ -52,7 +58,7 @@ export default async function SettingsPage({ params }: { params: Promise<{ id: s
         <section aria-labelledby="rules">
           <h2 id="rules" className="display mb-3 text-3xl uppercase">Rules</h2>
           <dl className="panel divide-y divide-line px-4">
-            {rules.map(([k, v]) => <div key={k} className="flex justify-between gap-4 py-2"><dt className="text-muted">{k}</dt><dd className="text-right font-semibold">{v}</dd></div>)}
+            {rules.map(([k, v]) => <div key={k} className="flex justify-between gap-4 py-2"><dt className="shrink-0 text-muted">{k}</dt><dd className="text-right font-semibold">{v}</dd></div>)}
           </dl>
           <h2 className="display mt-6 mb-3 text-3xl uppercase">Scoring</h2>
           <div className="panel px-4 py-2"><ScoringSummary scoring={league.scoring} /></div>
@@ -70,6 +76,11 @@ export default async function SettingsPage({ params }: { params: Promise<{ id: s
       )}
       {isCommissioner && (
         <>
+          <section aria-labelledby="fix">
+            <h2 id="fix" className="display text-3xl uppercase">Fix a result</h2>
+            <p className="mt-1 mb-3 max-w-2xl text-muted">Correct a team&apos;s lineup after a race has locked, or add and take away points. The whole league sees what you changed and why.</p>
+            <Link href={`/leagues/${league.id}/settings/fix`} className="btn btn-quiet"><Gavel className="size-4" aria-hidden />Fix a lineup or score</Link>
+          </section>
           <RulesEditor leagueId={league.id} format={league.format} locked={locked} name={league.name} rules={{ settings: league.settings, scoring: league.scoring, maxTeams: league.maxTeams, draftAt: draft?.scheduledAt?.toISOString() ?? null }} />
           <LeagueDanger leagueId={league.id} name={league.name} />
         </>

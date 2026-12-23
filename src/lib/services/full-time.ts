@@ -6,7 +6,7 @@ import { lineupLocked } from "@/lib/game/race-window";
 import { fullTimeSlots } from "@/lib/game/settings";
 import { draftPool } from "./drafts";
 import { GameError, type League } from "./leagues";
-import { getPointsRaces } from "./races";
+import { leagueRaces } from "./rosters";
 
 export type StintRow = typeof fullTimeDrivers.$inferSelect;
 
@@ -16,8 +16,6 @@ export const getStints = cache(async (leagueId: string): Promise<StintRow[]> =>
 
 export const teamStints = (teamId: string, conn: Conn = db): Promise<StintRow[]> =>
   conn.select().from(fullTimeDrivers).where(eq(fullTimeDrivers.teamId, teamId)).orderBy(asc(fullTimeDrivers.addedAt));
-
-const leagueRaces = async (league: League) => (await getPointsRaces(league.seriesId, league.season)).filter((r) => r.week! >= league.startWeek);
 
 export type FullTimePick = { driverId: number; locked: boolean };
 
@@ -104,7 +102,7 @@ export async function fitFullTimeSlots(tx: Tx, league: League) {
  * Someone who was full-time can be in more upcoming lineups than the cap allows. Keep the earliest ones that fit
  * and take them out of the rest.
  */
-async function trimLineups(tx: Tx, league: League, teamId: string, driverIds: number[]) {
+export async function trimLineups(tx: Tx, league: League, teamId: string, driverIds: number[]) {
   const { startCap } = league.settings;
   if (!startCap.enabled) return;
   const now = new Date();

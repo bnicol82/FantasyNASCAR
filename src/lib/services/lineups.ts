@@ -1,13 +1,13 @@
 import { and, asc, desc, eq, gt, inArray, lt, sql } from "drizzle-orm";
 import { cache } from "react";
-import { db, draftPicks, drafts, drivers, garageSwaps, leagueRaces, leagues, lineups, openDriverIds, races, rosterDrivers, teams, type Conn, type Tx } from "@/lib/db";
+import { db, draftPicks, drafts, garageSwaps, leagueRaces, leagues, lineups, openDriverIds, races, rosterDrivers, teams, type Conn, type Tx } from "@/lib/db";
 import type { Chop } from "@/lib/game/chopped";
 import { defaultLineup, lateChanges, swapGarage, validateLineup, type Lineup, type LineupContext } from "@/lib/game/lineup";
 import { fullTimeAt } from "@/lib/game/full-time";
 import { splitSeason } from "@/lib/game/playoffs";
-import { GARAGE_MESSAGES, garageWindow, lineupPhase } from "@/lib/game/race-window";
-import { isHeadToHead, isOpenPool, lateRules, rosterSize } from "@/lib/game/settings";
-import { isSealed, openIds } from "@/lib/lineup-seal";
+import { GARAGE_MESSAGES, garageWindow, lineupLocked, lineupPhase } from "@/lib/game/race-window";
+import { isHeadToHead, isOpenPool, lateRules } from "@/lib/game/settings";
+import { isSealed, openIds } from "@/lib/seal";
 import { refreshLive } from "@/lib/nascar/sync";
 import { refuseChopped, settleChops } from "./chops";
 import { draftPool, getCurrentDraft, overdueWeeklyDrafts, tickDraft, type Draft } from "./drafts";
@@ -15,12 +15,8 @@ import { GameError, type League } from "./leagues";
 import { teamStints } from "./full-time";
 import { planRound } from "./matchups";
 import { getDriverPool, getPointsRaces, type Race } from "./races";
-
-const nameLookup = async (ids: number[]) => {
-  const rows = ids.length ? await db.select({ id: drivers.id, name: drivers.fullName }).from(drivers).where(inArray(drivers.id, ids)) : [];
-  const names = new Map(rows.map((r) => [r.id, r.name]));
-  return (id: number) => names.get(id) ?? "That driver";
-};
+import { driverNames } from "./rosters";
+import { settleWaivers } from "./waivers";
 
 /** Drivers a team may put in a lineup for a race, best first. */
 export async function ownedDrivers(league: League, teamId: string, raceId: number): Promise<number[]> {
@@ -41,15 +37,16 @@ export async function ownedDrivers(league: League, teamId: string, raceId: numbe
 
 /**
  * What the start cap needs to know for a race: starts already committed in the same period, including lineups set
- * ahead for later races, and the drivers who are full-time, whose starts don't count.
+ * ahead for later races, and the drivers who are full-time, whose starts don't count. `publicOnly` leaves out the ones
+ * set ahead, for when someone else would learn about them.
  */
-export async function startUsage(league: League, teamId: string, race: Race, conn: Conn = db): Promise<Required<Pick<LineupContext, "startsUsed" | "fullTime">>> {
+export async function startUsage(league: League, teamId: string, race: Race, conn: Conn = db, publicOnly = false): Promise<Required<Pick<LineupContext, "startsUsed" | "fullTime">>> {
   const used = new Map<number, number>();
   const { startCap } = league.settings;
   if (!startCap.enabled) return { startsUsed: used, fullTime: new Set() };
   const stints = await teamStints(teamId, conn);
   const rows = await conn
-    .select({ starters: lineups.starters, at: races.scheduledAt })
+    .select({ starters: lineups.starters, at: races.scheduledAt, race: races })
     .from(lineups)
     .innerJoin(races, eq(races.id, lineups.raceId))
     .where(
@@ -59,7 +56,8 @@ export async function startUsage(league: League, teamId: string, race: Race, con
         startCap.resetForPlayoffs ? eq(races.isPlayoff, race.isPlayoff) : undefined,
       ),
     );
-  for (const { starters, at } of rows) for (const id of starters) if (!fullTimeAt(stints, id, at)) used.set(id, (used.get(id) ?? 0) + 1);
+  const now = new Date();
+  for (const { starters, at } of rows.filter((r) => !publicOnly || lineupLocked(r.race, now))) for (const id of starters) if (!fullTimeAt(stints, id, at)) used.set(id, (used.get(id) ?? 0) + 1);
   return { startsUsed: used, fullTime: new Set(stints.map((s) => s.driverId).filter((id) => fullTimeAt(stints, id, race.scheduledAt))) };
 }
 
@@ -90,7 +88,7 @@ export async function saveLineup(league: League, teamId: string, raceId: number,
   await refuseChopped(league, teamId);
   const owned = await ownedDrivers(league, teamId, raceId);
   const eligible = new Set(owned);
-  const nameOf = await nameLookup([...lineup.starters, ...lineup.garage]);
+  const nameOf = await driverNames([...lineup.starters, ...lineup.garage]);
   await db.transaction(async (tx) => {
     // One change per team at a time, so two tabs can't both spend the same last start.
     await tx.select({ id: teams.id }).from(teams).where(eq(teams.id, teamId)).for("update");
@@ -117,7 +115,7 @@ export async function swapDuringRace(league: League, teamId: string, raceId: num
   if (!league.settings.garage.enabled) throw new GameError("This league doesn't use a garage.");
   await settleLeague(league);
   await refreshLive(raceId, 0);
-  const nameOf = await nameLookup([starterId, garageId]);
+  const nameOf = await driverNames([starterId, garageId]);
   await db.transaction(async (tx) => {
     const [row] = await tx.select().from(lineups).where(and(eq(lineups.teamId, teamId), eq(lineups.raceId, raceId))).for("update");
     // Read the race after taking the lock, so a swap that had to wait is judged by the latest stage.
@@ -148,7 +146,7 @@ export async function swapDuringRace(league: League, teamId: string, raceId: num
 
 /* ---------- keeping a league up to date ---------- */
 
-/** Finish due drafts, fill in missed lineups and settle matchups. Runs before a league is shown or changed; cheap when there's nothing to do. */
+/** Finish due drafts, fill in missed lineups, settle matchups and open bids. Runs before a league is shown or changed; cheap when there's nothing to do. */
 export const settleLeague = cache(async (league: League) => {
   const tick = async (drafts: Draft[]) => {
     for (const draft of drafts) {
@@ -164,6 +162,8 @@ export const settleLeague = cache(async (league: League) => {
   const seasonDraft = league.format === "season_draft" ? await getCurrentDraft(league) : null;
   await tick([...(await overdueWeeklyDrafts(league.id)), ...(seasonDraft ? [seasonDraft] : [])]);
   await closeLineups(league);
+  // After the chops, so everything a chopped team leaves behind can be won.
+  await settleWaivers(league);
   // Who gets to draft next can depend on how the last race turned out.
   const weeklyDraft = league.format === "weekly_draft" ? await getCurrentDraft(league) : null;
   if (weeklyDraft) await tick([weeklyDraft]);
@@ -239,46 +239,4 @@ export async function settleAllLeagues() {
     });
   }
   return { leagues: active.length, failed };
-}
-
-/* ---------- season rosters ---------- */
-
-export const getRosters = cache(async (leagueId: string) => db.select().from(rosterDrivers).where(eq(rosterDrivers.leagueId, leagueId)));
-
-export async function addDrop(league: League, teamId: string, addId: number | null, dropId: number | null) {
-  if (league.format !== "season_draft" || !league.settings.freeAgents) throw new GameError("This league doesn't allow free agent moves.");
-  await refuseChopped(league, teamId);
-  // Fill lineups for races already underway first, so a drop can't reach back and change them.
-  await settleLeague(league);
-  const draft = await getCurrentDraft(league);
-  if (draft?.status !== "complete") throw new GameError("Free agency opens after the draft.");
-  // Otherwise a new driver could reach a locked lineup by joining the team.
-  if (lateRules(league.settings) && (await getPointsRaces(league.seriesId, league.season)).some((r) => r.week! >= league.startWeek && lineupPhase(r, true, new Date()) === "late")) {
-    throw new GameError("Free agent moves are closed from the start of qualifying until the race starts.");
-  }
-  if (addId != null && !(await draftPool(league, null)).includes(addId)) throw new GameError("That driver isn't in this series.");
-  await db.transaction(async (tx) => {
-    await tx.select({ id: teams.id }).from(teams).where(eq(teams.id, teamId)).for("update");
-    if (dropId != null) {
-      const gone = await tx.delete(rosterDrivers).where(and(eq(rosterDrivers.leagueId, league.id), eq(rosterDrivers.teamId, teamId), eq(rosterDrivers.driverId, dropId))).returning();
-      if (!gone.length) throw new GameError("That driver isn't on your team.");
-      const ahead = await tx
-        .select({ row: lineups })
-        .from(lineups)
-        .innerJoin(races, eq(races.id, lineups.raceId))
-        .where(and(eq(lineups.teamId, teamId), gt(races.scheduledAt, new Date()), eq(races.status, "scheduled"), eq(races.lineupsSeen, false)));
-      for (const { row } of ahead) {
-        await tx
-          .update(lineups)
-          .set({ starters: row.starters.filter((d) => d !== dropId), garage: row.garage.filter((d) => d !== dropId) })
-          .where(and(eq(lineups.teamId, teamId), eq(lineups.raceId, row.raceId)));
-      }
-    }
-    if (addId != null) {
-      const roster = await tx.select().from(rosterDrivers).where(eq(rosterDrivers.teamId, teamId));
-      if (roster.length >= rosterSize(league.format, league.settings)) throw new GameError("Your roster is full. Choose a driver to drop.");
-      const added = await tx.insert(rosterDrivers).values({ leagueId: league.id, teamId, driverId: addId, viaDraft: false }).onConflictDoNothing().returning();
-      if (!added.length) throw new GameError("Another team already has that driver.");
-    }
-  });
 }

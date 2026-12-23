@@ -4,7 +4,7 @@ Private fantasy leagues for NASCAR's Cup, O'Reilly and Truck series, with live s
 
 **League formats**
 
-- **Season draft**: each driver belongs to one team all year. Draft once, then set a lineup every week. Free agents are optional.
+- **Season draft**: each driver belongs to one team all year. Draft once, then set a lineup every week. Free agents and trades are optional.
 - **Weekly starts**: pick anyone each week, but each driver can only start a limited number of times (10 by default).
 - **Weekly draft**: rosters reset, and everyone drafts again before each race.
 - **36 for 36**: pick one driver for each race, and never the same one twice. The highest season total wins.
@@ -15,9 +15,19 @@ Private fantasy leagues for NASCAR's Cup, O'Reilly and Truck series, with live s
 - **Head to head**: teams are paired for each race. The higher score gets the win, and standings go by record, then total points.
 - **Chopped** (a guillotine league): the lowest score goes home until one team is left. The commissioner sets how many races pass between chops and how many teams go each time. In a season draft, a chopped team's drivers become free agents.
 
+**Free agents** (season drafts) are first come, first served, or go to the highest bidder. With bidding, each team has a budget for the season. After every race, drivers nobody owns are held for secret bids, which are opened together at noon Eastern on the league's day. Ties go to the team that's lower in the standings. Anyone left can be added for free until the next race.
+
+**Trades** (season drafts): managers offer each other drivers, one for one or uneven. The commissioner approves them unless the league says otherwise, and the league can stop trading when the playoffs start.
+
 **Playoffs** (optional, not for chopped leagues or 36 for 36): the top teams go through when NASCAR's postseason starts, carrying bonus points for where they finished. From there it's total points, and the lowest team goes home every three races until three are left. The championship goes to whoever does best in the last race, or whoever has the most playoff points.
 
 **Full-time drivers** (optional, weekly starts): each team names a few drivers who can start every race. A pick locks when its first race starts, and after that only the commissioner can replace the driver, for an injury or a disqualification.
+
+**League chat** has a badge for new messages. The app also posts trades, pickups and anything the commissioner changes there.
+
+**Commissioner fixes**: once a race has locked, the commissioner can correct a team's lineup or add and take away points, always with a reason the league can see.
+
+**Reminders**: a phone or browser notification if your lineup isn't ready, a day before it locks and again in the last three hours. They cover trade offers too. Each person turns them on from the home page. On iPhone the app has to be on the Home Screen first.
 
 **Teams** have a name, a logo (a picture, an icon or initials) and a catchphrase.
 
@@ -39,8 +49,8 @@ If you skip a step, the site shows what's missing.
 | Variable | Needed | What it does |
 | --- | --- | --- |
 | `DATABASE_URL` | Yes | Postgres connection string |
-| `BETTER_AUTH_SECRET` | Yes | Signs login sessions and seals upcoming lineups. If you change it, everyone signs in again and re-enters any lineup for a race that hasn't started |
-| `CRON_SECRET` | Recommended | Lets the daily refresh in `vercel.json` run |
+| `BETTER_AUTH_SECRET` | Yes | Signs login sessions and seals upcoming lineups, bids and the notification key. If you change it, everyone signs in again, re-enters any lineup for a race that hasn't started, places waiting bids again and turns reminders back on |
+| `CRON_SECRET` | Recommended | Lets the hourly job in `vercel.json` run. Without it, reminders and bids wait for someone to open the site |
 | `BETTER_AUTH_URL` | Custom domains | The site's full address |
 | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | No | Turns on "Continue with Google" |
 
@@ -82,10 +92,12 @@ Tests that play whole leagues need a throwaway database, which they **erase**: `
 - **Data** comes from the public JSON files behind nascar.com (`cf.nascar.com`). They're undocumented, so NASCAR could change them; everything that reads them is in `src/lib/nascar/`.
 - **News** on driver pages comes from the RSS feeds of Yahoo Sports, ESPN, Motorsport.com and Frontstretch. The app shows headlines and links to the story. To add a source, see `src/lib/news/sync.ts`.
 - **Vegas odds** are pasted in by the commissioner on the Lineup tab (weekly starts leagues), because no free, licensed feed covers NASCAR. `src/lib/game/odds.ts` reads the pasted list; an automatic source would only need to write to `race_odds`.
-- **Upcoming lineups are secret.** Pages and the API only ever return your own until the race starts, even in leagues that lock at qualifying, and the database stores them encrypted (`src/lib/lineup-seal.ts`) until then. If a race is postponed after its lineups were shown, they stay locked.
+- **Upcoming lineups are secret.** Pages and the API only ever return your own until the race starts, even in leagues that lock at qualifying, and the database stores them encrypted (`src/lib/seal.ts`) until then. If a race is postponed after its lineups were shown, they stay locked. The commissioner can't see or fix a lineup before then either. Bids are sealed the same way until they're opened, and trade offers are only shown to the two teams.
 - **Matchups** are a round robin worked out from who's in the league (`src/lib/game/matchups.ts`), and saved per race when lineups lock so late arrivals can't change past results. With an odd number of teams, the one left over faces the average score of the others.
 - **Chops** follow from the results (`src/lib/game/chopped.ts`) for a day after the race, or until the next one starts. Then they're written to the league for good, so a later penalty can't bring a team back.
-- **Refreshing**: there's no always-on worker. Page views refresh stale data in the background, open race pages poll every 12 seconds, and a daily job covers quiet days.
+- **Refreshing**: there's no always-on worker. Page views refresh stale data in the background, open race pages poll every 12 seconds, and an hourly job covers the rest: it sends reminders, opens bids, and once a day reads everything from NASCAR again. It uses [Vercel Schedules](https://vercel.com/docs/schedules), which the free plan includes.
+- **Bids** are opened by the first visit or hourly run after their time (`src/lib/game/waivers.ts` works out when). If the usual day is less than 24 hours before the next lock, they're opened earlier.
+- **Notifications** use the standard Web Push service built into browsers, with keys the app makes for itself (`src/lib/services/push.ts`). There's nothing to sign up for.
 - **Garage lock**: every swap asks NASCAR for the current lap first. If the feed can't confirm that stage 3 hasn't started, the swap is refused.
 - **Scores** are worked out from stored results each time, so later penalties and corrections carry through on their own.
 - **Rules** (scoring, drafts, lineups, garage) are plain functions in `src/lib/game/`, separate from the database and the UI.

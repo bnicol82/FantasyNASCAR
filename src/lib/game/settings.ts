@@ -53,11 +53,21 @@ export const DEFAULT_CHOPPED = { every: 1, out: 1 };
 export type LateRules = { changes: number; from: "any" | "garage"; garageOpen: boolean };
 export const DEFAULT_LOCK = { at: "race" as "race" | "qualifying", changes: 0, from: "any" as LateRules["from"], garageOpen: false };
 
+/** How free agents change hands. With bids, drivers nobody owns are held back after each race until sealed bids are opened. */
+export const DEFAULT_WAIVERS = { bids: false, budget: 100, day: 3 };
+/** Days bids can be opened. Races are mostly at weekends, and results settle for a day afterwards. */
+export const BID_DAYS = { 2: "Tuesday", 3: "Wednesday", 4: "Thursday", 5: "Friday" } as const;
+
+export const TRADE_REVIEW = ["commissioner", "none"] as const;
+export const TRADE_DEADLINE = ["none", "playoffs"] as const;
+export const DEFAULT_TRADES = { enabled: true, review: "commissioner" as (typeof TRADE_REVIEW)[number], deadline: "none" as (typeof TRADE_DEADLINE)[number] };
+
 export const settingsSchema = z
   .object({
     /**
      * Leagues made before a setting existed don't have it stored, whatever the types say. Those settings have a
-     * default here and are read with a helper: isHeadToHead, chopRules, playoffRules, fullTimeSlots, lateRules.
+     * default here and are read with a helper: isHeadToHead, chopRules, playoffRules, fullTimeSlots, lateRules, bidRules,
+     * tradeRules.
      */
     standings: z.enum(STANDINGS).default("points"),
     chopped: z
@@ -107,6 +117,16 @@ export const settingsSchema = z
       hoursBeforeRace: z.number().int().min(1).max(120),
     }),
     freeAgents: z.boolean(),
+    waivers: z
+      .object({
+        bids: z.boolean(),
+        /** What each team can spend on bids all season. */
+        budget: z.number().int().min(1).max(10_000),
+        /** Day of the week bids are opened, at noon Eastern. Sunday is 0. */
+        day: z.number().int().min(2).max(5),
+      })
+      .default(DEFAULT_WAIVERS),
+    trades: z.object({ enabled: z.boolean(), review: z.enum(TRADE_REVIEW), deadline: z.enum(TRADE_DEADLINE) }).default(DEFAULT_TRADES),
     /** Reuse last week's lineup when someone forgets to set one. */
     carryOver: z.boolean(),
   })
@@ -126,6 +146,8 @@ export const DEFAULT_SETTINGS: Record<LeagueFormat, LeagueSettings> = {
     startCap: { enabled: false, max: 10, resetForPlayoffs: true, fullTime: 0 },
     draft: { pickSeconds: 90, order: "random", hoursBeforeRace: 24 },
     freeAgents: true,
+    waivers: DEFAULT_WAIVERS,
+    trades: DEFAULT_TRADES,
     carryOver: true,
   },
   weekly_starts: {
@@ -139,6 +161,8 @@ export const DEFAULT_SETTINGS: Record<LeagueFormat, LeagueSettings> = {
     startCap: { enabled: true, max: 10, resetForPlayoffs: true, fullTime: 0 },
     draft: { pickSeconds: 90, order: "random", hoursBeforeRace: 24 },
     freeAgents: false,
+    waivers: DEFAULT_WAIVERS,
+    trades: DEFAULT_TRADES,
     carryOver: false,
   },
   weekly_draft: {
@@ -152,6 +176,8 @@ export const DEFAULT_SETTINGS: Record<LeagueFormat, LeagueSettings> = {
     startCap: { enabled: false, max: 10, resetForPlayoffs: true, fullTime: 0 },
     draft: { pickSeconds: 60, order: "reverse_standings", hoursBeforeRace: 24 },
     freeAgents: false,
+    waivers: DEFAULT_WAIVERS,
+    trades: DEFAULT_TRADES,
     carryOver: false,
   },
   one_and_done: {
@@ -165,6 +191,8 @@ export const DEFAULT_SETTINGS: Record<LeagueFormat, LeagueSettings> = {
     startCap: { enabled: true, max: 1, resetForPlayoffs: false, fullTime: 0 },
     draft: { pickSeconds: 90, order: "random", hoursBeforeRace: 24 },
     freeAgents: false,
+    waivers: DEFAULT_WAIVERS,
+    trades: DEFAULT_TRADES,
     carryOver: false,
   },
 };
@@ -187,6 +215,17 @@ export const describeLate = (r: LateRules) =>
     r.garageOpen && "the garage stays open",
   ].filter(Boolean).join(", ");
 export const isHeadToHead = (s: LeagueSettings) => s.standings === "head_to_head";
+
+export type BidRules = LeagueSettings["waivers"];
+/** Null unless managers have to bid for free agents. */
+export const bidRules = (format: LeagueFormat, s: LeagueSettings): BidRules | null =>
+  format === "season_draft" && s.freeAgents && s.waivers?.bids ? s.waivers : null;
+export type TradeRules = LeagueSettings["trades"];
+/** Null when teams can't trade. Only season drafts have rosters to trade from. */
+export const tradeRules = (format: LeagueFormat, s: LeagueSettings): TradeRules | null => {
+  const rules = s.trades ?? DEFAULT_TRADES;
+  return format === "season_draft" && rules.enabled ? rules : null;
+};
 
 export const garageSlots = (s: LeagueSettings) => (s.garage.enabled ? s.garage.slots : 0);
 

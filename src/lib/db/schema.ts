@@ -1,5 +1,5 @@
 import {
-  boolean, customType, doublePrecision, index, integer, jsonb, pgEnum, pgTable, primaryKey, text, timestamp, unique, uniqueIndex, uuid, bigint,
+  bigint, boolean, customType, doublePrecision, index, integer, jsonb, pgEnum, pgTable, primaryKey, text, timestamp, unique, uniqueIndex, uuid,
 } from "drizzle-orm/pg-core";
 import { sql } from "drizzle-orm";
 import type { Chop } from "@/lib/game/chopped";
@@ -7,7 +7,8 @@ import type { ReplaceReason } from "@/lib/game/full-time";
 import type { Pairing } from "@/lib/game/matchups";
 import type { LeagueSettings } from "@/lib/game/settings";
 import type { Scoring } from "@/lib/game/scoring";
-import { openIds, sealIds } from "@/lib/lineup-seal";
+import type { Bid, BidOutcome } from "@/lib/game/waivers";
+import { openBid, openIds, sealBid, sealIds } from "@/lib/seal";
 
 const ts = (name: string) => timestamp(name, { withTimezone: true });
 const bytea = customType<{ data: Buffer; driverData: Buffer }>({ dataType: () => "bytea" });
@@ -19,6 +20,14 @@ const secretDriverIds = customType<{ data: number[]; driverData: unknown }>({
 });
 /** Writes the list as is, once it has stopped being a secret. */
 export const openDriverIds = (ids: number[]) => sql`${JSON.stringify(ids)}::jsonb`;
+/** A free agent bid, encrypted until it's opened. One that can't be read comes back null. */
+const secretBid = customType<{ data: Bid | null; driverData: unknown }>({
+  dataType: () => "jsonb",
+  toDriver: (bid) => JSON.stringify(sealBid(bid)),
+  fromDriver: (stored) => openBid<Bid>(stored),
+});
+/** Writes a bid as is, once it has been opened. */
+export const opened = (bid: Bid) => sql`${JSON.stringify(bid)}::jsonb`;
 const createdAt = () => ts("created_at").notNull().defaultNow();
 
 /* ---------- accounts (shape required by Better Auth) ---------- */
@@ -218,6 +227,8 @@ export const teams = pgTable(
     catchphrase: text("catchphrase"),
     /** A ready-made icon, or the version of the uploaded picture in team_logos. See parseLogo. */
     logo: text("logo"),
+    /** The last chat message this manager has seen. */
+    chatSeen: integer("chat_seen").notNull().default(0),
     createdAt: createdAt(),
   },
   (t) => [uniqueIndex("teams_league_user_idx").on(t.leagueId, t.userId), index("teams_user_idx").on(t.userId)],
@@ -358,3 +369,115 @@ export const leagueRaces = pgTable(
   },
   (t) => [primaryKey({ columns: [t.leagueId, t.raceId] })],
 );
+
+/* ---------- free agent bids and trades ---------- */
+
+export const waiverBids = pgTable(
+  "waiver_bids",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    leagueId: uuid("league_id").notNull().references(() => leagues.id, { onDelete: "cascade" }),
+    teamId: uuid("team_id").notNull().references(() => teams.id, { onDelete: "cascade" }),
+    /** Sealed until bids are opened, then rewritten in the open. */
+    bid: secretBid("bid").notNull(),
+    /** Null while it's waiting. */
+    outcome: text("outcome").$type<BidOutcome>(),
+    openedAt: ts("opened_at"),
+    createdAt: createdAt(),
+  },
+  (t) => [index("waiver_bids_league_idx").on(t.leagueId, t.openedAt)],
+);
+
+/**
+ * open: waiting for the other team. accepted: waiting for the commissioner. done: drivers have changed teams.
+ * void: a driver in it left their team some other way.
+ */
+export type TradeStatus = "open" | "accepted" | "done" | "declined" | "cancelled" | "vetoed" | "void";
+
+export const trades = pgTable(
+  "trades",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    leagueId: uuid("league_id").notNull().references(() => leagues.id, { onDelete: "cascade" }),
+    fromTeamId: uuid("from_team_id").notNull().references(() => teams.id, { onDelete: "cascade" }),
+    toTeamId: uuid("to_team_id").notNull().references(() => teams.id, { onDelete: "cascade" }),
+    /** Drivers the team making the offer gives up. */
+    gives: jsonb("gives").$type<number[]>().notNull(),
+    /** Drivers it gets. */
+    gets: jsonb("gets").$type<number[]>().notNull(),
+    note: text("note"),
+    status: text("status").$type<TradeStatus>().notNull().default("open"),
+    createdAt: createdAt(),
+    updatedAt: ts("updated_at").notNull().defaultNow(),
+  },
+  (t) => [index("trades_league_idx").on(t.leagueId, t.status)],
+);
+
+/* ---------- commissioner changes ---------- */
+
+/** Points the commissioner has added to or taken from a team's score in one race. */
+export const scoreAdjustments = pgTable(
+  "score_adjustments",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    teamId: uuid("team_id").notNull().references(() => teams.id, { onDelete: "cascade" }),
+    raceId: integer("race_id").notNull().references(() => races.id, { onDelete: "cascade" }),
+    points: doublePrecision("points").notNull(),
+    reason: text("reason").notNull(),
+    createdAt: createdAt(),
+  },
+  (t) => [index("score_adjustments_team_idx").on(t.teamId)],
+);
+
+/* ---------- chat ---------- */
+
+export const leagueMessages = pgTable(
+  "league_messages",
+  {
+    id: integer("id").primaryKey().generatedAlwaysAsIdentity(),
+    leagueId: uuid("league_id").notNull().references(() => leagues.id, { onDelete: "cascade" }),
+    /** Who wrote it. Null for league news, and for a team that has since left. */
+    teamId: uuid("team_id").references(() => teams.id, { onDelete: "set null" }),
+    /** The app reporting a trade, a pickup or something the commissioner did. Nobody can delete these. */
+    news: boolean("news").notNull().default(false),
+    body: text("body").notNull(),
+    createdAt: createdAt(),
+  },
+  (t) => [index("league_messages_league_idx").on(t.leagueId, t.id)],
+);
+
+/* ---------- notifications ---------- */
+
+/** One row for each phone or browser that has reminders turned on. */
+export const pushSubscriptions = pgTable(
+  "push_subscriptions",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    userId: text("user_id").notNull().references(() => user.id, { onDelete: "cascade" }),
+    endpoint: text("endpoint").notNull().unique(),
+    p256dh: text("p256dh").notNull(),
+    auth: text("auth").notNull(),
+    createdAt: createdAt(),
+  },
+  (t) => [index("push_subscriptions_user_idx").on(t.userId)],
+);
+
+/** Which lineup reminders have gone out, so nobody gets the same one twice. */
+export const remindersSent = pgTable(
+  "reminders_sent",
+  {
+    teamId: uuid("team_id").notNull().references(() => teams.id, { onDelete: "cascade" }),
+    raceId: integer("race_id").notNull().references(() => races.id, { onDelete: "cascade" }),
+    kind: text("kind").$type<"day" | "last">().notNull(),
+    sentAt: ts("sent_at").notNull().defaultNow(),
+  },
+  (t) => [primaryKey({ columns: [t.teamId, t.raceId, t.kind] })],
+);
+
+/** Keys the app makes for itself the first time it needs them. The private half is sealed. */
+export const appKeys = pgTable("app_keys", {
+  name: text("name").primaryKey(),
+  publicKey: text("public_key").notNull(),
+  privateKey: text("private_key").notNull(),
+  createdAt: createdAt(),
+});

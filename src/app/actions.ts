@@ -12,18 +12,24 @@ import { FORMATS, fitSettings, isOpenPool, rosterSize, settingsSchema, type Leag
 import { commissionerDraftAction, makePick } from "@/lib/services/drafts";
 import { addFullTime, dropFullTime, fitFullTimeSlots, replaceFullTime } from "@/lib/services/full-time";
 import { createLeague, GameError, joinLeague, requireMember, rulesLocked } from "@/lib/services/leagues";
-import { addDrop, saveLineup, swapDuringRace } from "@/lib/services/lineups";
+import { deleteMessage, MESSAGE_LIMIT, sendMessage } from "@/lib/services/chat";
+import { adjustScore, fixLineup, undoAdjustment } from "@/lib/services/commissioner";
+import { saveLineup, swapDuringRace } from "@/lib/services/lineups";
+import { addDrop, answerTrade, cancelBid, cancelTrade, offerTrade, placeBid, reviewTrade } from "@/lib/services/moves";
 import { saveOdds } from "@/lib/services/odds";
+import { notify, subscribe, unsubscribe } from "@/lib/services/push";
 import { updateTeam } from "@/lib/services/teams";
 import { TEAM_COLORS, TEAM_ICONS } from "@/lib/team-logo";
 
 export type Result<T = void> = { ok: true; data: T } | { ok: false; error: string };
 
-async function run<T>(work: () => Promise<T>): Promise<Result<T>> {
+/** Does the work and shows the page as it is now. */
+const run = <T>(work: () => Promise<T>) => quietly(async () => { const data = await work(); refresh(); return data; });
+
+/** Does the work without reloading what's on screen, for things the page keeps up to date by itself. */
+async function quietly<T>(work: () => Promise<T>): Promise<Result<T>> {
   try {
-    const data = await work();
-    refresh();
-    return { ok: true, data };
+    return { ok: true, data: await work() };
   } catch (e) {
     unstable_rethrow(e);
     if (e instanceof GameError) return { ok: false, error: e.message };
@@ -96,6 +102,47 @@ export async function swapGarageAction(leagueId: string, raceId: number, starter
 export async function addDropAction(leagueId: string, add: number | null, drop: number | null): Promise<Result> {
   const { league, team } = await requireMember(uuid.parse(leagueId));
   return run(() => addDrop(league, team.id, driverId.nullable().parse(add), driverId.nullable().parse(drop)));
+}
+
+const bidInput = z.object({
+  driverId, dropId: driverId.nullable(),
+  amount: z.number({ error: "Enter how much you want to bid." }).int("Bids are in whole dollars.").min(0, "Bids can't be negative.").max(10_000),
+});
+
+export async function placeBidAction(leagueId: string, bid: z.input<typeof bidInput>): Promise<Result> {
+  const { league, team } = await requireMember(uuid.parse(leagueId));
+  return run(async () => placeBid(league, team.id, bidInput.parse(bid)));
+}
+
+export async function cancelBidAction(leagueId: string, bidId: string): Promise<Result> {
+  const { league, team } = await requireMember(uuid.parse(leagueId));
+  return run(async () => cancelBid(league, team.id, uuid.parse(bidId)));
+}
+
+const oneLine = (s: string) => s.replace(/\s+/g, " ");
+const tradeInput = z.object({
+  toTeamId: uuid, gives: z.array(driverId).max(20), gets: z.array(driverId).max(20),
+  note: z.string().trim().max(200, "Notes can be up to 200 characters.").transform((s) => oneLine(s) || null),
+});
+
+export async function offerTradeAction(leagueId: string, input: z.input<typeof tradeInput>): Promise<Result> {
+  const { league, team } = await requireMember(uuid.parse(leagueId));
+  return run(async () => offerTrade(league, team.id, tradeInput.parse(input)));
+}
+
+export async function tradeAction(leagueId: string, tradeId: string, action: "accept" | "decline" | "cancel" | "approve" | "veto"): Promise<Result> {
+  const { league, team, isCommissioner } = await requireMember(uuid.parse(leagueId));
+  return run(async () => {
+    const id = uuid.parse(tradeId);
+    switch (z.enum(["accept", "decline", "cancel", "approve", "veto"]).parse(action)) {
+      case "accept": return void (await answerTrade(league, team.id, id, true));
+      case "decline": return void (await answerTrade(league, team.id, id, false));
+      case "cancel": return cancelTrade(league, team.id, id);
+      default:
+        if (!isCommissioner) throw new GameError("Only the commissioner can do that.");
+        return reviewTrade(league, id, action === "approve");
+    }
+  });
 }
 
 /* ---------- drafts ---------- */
@@ -219,5 +266,76 @@ export async function deleteLeagueAction(leagueId: string, confirmName: string):
     if (!isCommissioner) throw new GameError("Only the commissioner can delete the league.");
     if (confirmName.trim() !== league.name) throw new GameError("Type the league name exactly to delete it.");
     await db.delete(leagues).where(eq(leagues.id, league.id));
+  });
+}
+
+/* ---------- commissioner fixes ---------- */
+
+const reason = z.string().trim().min(3, "Say why, so the league knows.").max(200, "Reasons can be up to 200 characters.").transform(oneLine);
+
+export async function fixLineupAction(leagueId: string, teamId: string, raceId: number, lineup: z.input<typeof lineupInput>, why: string): Promise<Result> {
+  const { league, isCommissioner } = await requireMember(uuid.parse(leagueId));
+  return run(async () => {
+    if (!isCommissioner) throw new GameError("Only the commissioner can fix a lineup.");
+    await fixLineup(league, uuid.parse(teamId), z.number().int().parse(raceId), lineupInput.parse(lineup), reason.parse(why));
+  });
+}
+
+const adjustment = z
+  .number({ error: "Enter how many points to add or take away." })
+  .min(-1000, "That's more than 1,000 points.")
+  .max(1000, "That's more than 1,000 points.")
+  .refine((n) => n !== 0, "Enter a number other than zero.")
+  .transform((n) => Math.round(n * 1000) / 1000);
+
+export async function adjustScoreAction(leagueId: string, teamId: string, raceId: number, points: number, why: string): Promise<Result> {
+  const { league, isCommissioner } = await requireMember(uuid.parse(leagueId));
+  return run(async () => {
+    if (!isCommissioner) throw new GameError("Only the commissioner can change a score.");
+    await adjustScore(league, uuid.parse(teamId), z.number().int().parse(raceId), adjustment.parse(points), reason.parse(why));
+  });
+}
+
+export async function undoAdjustmentAction(leagueId: string, id: string): Promise<Result> {
+  const { league, isCommissioner } = await requireMember(uuid.parse(leagueId));
+  return run(async () => {
+    if (!isCommissioner) throw new GameError("Only the commissioner can change a score.");
+    await undoAdjustment(league, uuid.parse(id));
+  });
+}
+
+/* ---------- chat ---------- */
+
+const message = z.string().trim().min(1, "Write something first.").max(MESSAGE_LIMIT, `Messages can be up to ${MESSAGE_LIMIT.toLocaleString("en-US")} characters.`);
+
+export async function sendMessageAction(leagueId: string, body: string): Promise<Result> {
+  const { league, team } = await requireMember(uuid.parse(leagueId));
+  return quietly(async () => sendMessage(league, team.id, message.parse(body)));
+}
+
+export async function deleteMessageAction(leagueId: string, id: number): Promise<Result> {
+  const { league, team, isCommissioner } = await requireMember(uuid.parse(leagueId));
+  return quietly(async () => deleteMessage(league, team.id, isCommissioner, z.number().int().positive().parse(id)));
+}
+
+/* ---------- reminders on this device ---------- */
+
+const subscription = z.object({ endpoint: z.url().max(1000), keys: z.object({ p256dh: z.string().min(1).max(200), auth: z.string().min(1).max(100) }) });
+
+export async function savePushAction(input: z.input<typeof subscription>): Promise<Result> {
+  const user = await requireUser();
+  return quietly(async () => subscribe(user.id, subscription.parse(input)));
+}
+
+export async function removePushAction(endpoint: string): Promise<Result> {
+  const user = await requireUser();
+  return quietly(async () => void (await unsubscribe(user.id, z.string().max(1000).parse(endpoint))));
+}
+
+export async function testPushAction(): Promise<Result> {
+  const user = await requireUser();
+  return quietly(async () => {
+    const { sent } = await notify([user.id], { title: "Reminders are working", body: "You'll hear from us if your lineup isn't ready before it locks.", url: "/", tag: "test" });
+    if (!sent) throw new GameError("The test didn't go through. Turn reminders off and on again, then retry.");
   });
 }

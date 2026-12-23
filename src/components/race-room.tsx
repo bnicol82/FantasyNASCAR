@@ -1,11 +1,11 @@
 "use client";
 
-import { ArrowRightLeft, ChevronDown, Lock, Warehouse } from "lucide-react";
+import { ArrowRightLeft, ChevronDown, Gavel, Lock, Warehouse } from "lucide-react";
 import useSWR from "swr";
 import { useState, type ReactNode } from "react";
 import { swapGarageAction } from "@/app/actions";
 import type { RaceView } from "@/lib/services/live";
-import { ordinal, points } from "@/lib/format";
+import { ordinal, points, signed } from "@/lib/format";
 import { GARAGE_MESSAGES } from "@/lib/game/race-window";
 import { sideOf } from "@/lib/game/matchups";
 import { CarNumber, DriverRow } from "./driver";
@@ -59,6 +59,12 @@ function Lines({ driver }: { driver: Field }) {
     </dl>
   );
 }
+
+/** Points the commissioner added or took away, with the reason they gave. */
+const Adjustments = ({ list, className }: { list: RaceView["teams"][number]["adjustments"]; className: string }) =>
+  list.map((a, i) => (
+    <p key={i} className={`text-sm text-muted ${className}`}><Gavel className="mr-1.5 inline size-3.5" aria-hidden /><strong className="text-ink">{signed(a.points)}</strong> from the commissioner: {a.reason}</p>
+  ));
 
 function YourMatchup({ view, teams, myTeamId }: { view: RaceView; teams: Teams; myTeamId: string }) {
   const side = view.matchups.map((m) => sideOf(m, myTeamId)).find(Boolean);
@@ -124,6 +130,7 @@ export function RaceGarage({ leagueId, initial, teams, myTeamId, usesGarage, pic
           <div className="panel p-6">
             <h2 className="display text-3xl uppercase">{me && !me.counts ? "Your season is over" : "No lineup for this race"}</h2>
             <p className="mt-2 text-muted">{me && !me.counts ? `${me.note}. You can still follow along on the Scores tab.` : "You didn't have a lineup in when this race locked, so it scores zero."}</p>
+            <Adjustments list={me?.adjustments ?? []} className="mt-2" />
           </div>
         ) : (
           <>
@@ -143,6 +150,7 @@ export function RaceGarage({ leagueId, initial, teams, myTeamId, usesGarage, pic
                 <ol className="panel divide-y divide-line overflow-hidden">{mine.garage.map((id) => row(id, true))}</ol>
               </>
             )}
+            <Adjustments list={me?.adjustments ?? []} className="mt-3" />
             {mine.auto && <p className="mt-3 text-muted">You didn&apos;t set a lineup for this race, so we filled one in.</p>}
           </>
         )}
@@ -198,6 +206,7 @@ export function Scoreboard({ leagueId, initial, teams, myTeamId, usesGarage, pic
             {t.swaps.map((s) => (
               <p key={`${s.lap}-${s.in}`} className="border-t border-line px-4 py-2 text-sm text-muted"><ArrowRightLeft className="mr-1.5 inline size-3.5" aria-hidden />Lap {s.lap}: {byId.get(s.in)?.name} in for {byId.get(s.out)?.name}</p>
             ))}
+            <Adjustments list={t.adjustments} className="border-t border-line px-4 py-2" />
           </div>
         )}
       </>

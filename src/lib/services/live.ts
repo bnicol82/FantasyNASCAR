@@ -43,6 +43,7 @@ export async function getRaceView(league: League, race: Race, myTeamId: string) 
         starters: scored?.get(s.teamId)?.starters.map((d) => d.driverId) ?? [],
         garage: scored?.get(s.teamId)?.garage.map((d) => d.driverId) ?? [],
         auto: scored?.get(s.teamId)?.auto ?? false,
+        adjustments: scored?.get(s.teamId)?.adjustments ?? [],
         swaps: swaps.filter((w) => w.teamId === s.teamId).map((w) => ({ out: w.outDriverId, in: w.inDriverId, lap: w.lap })),
       }))
       .sort((a, b) => b.points - a.points),

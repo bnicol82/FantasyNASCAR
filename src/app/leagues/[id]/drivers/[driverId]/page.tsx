@@ -6,7 +6,7 @@ import { StartsMeter } from "@/components/starts";
 import { TeamBadge } from "@/components/team-badge";
 import { getDriver, getDriverView } from "@/lib/services/drivers";
 import { requireMember } from "@/lib/services/leagues";
-import { getRosters } from "@/lib/services/lineups";
+import { getRosters } from "@/lib/services/rosters";
 import { getDriverNews } from "@/lib/services/news";
 import { getLeagueStarts } from "@/lib/services/starts";
 

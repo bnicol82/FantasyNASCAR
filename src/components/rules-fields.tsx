@@ -4,7 +4,7 @@ import { useId, useState, type ReactNode } from "react";
 import { duration, ordinal, plural } from "@/lib/format";
 import { SCORING_PRESETS, type Scoring } from "@/lib/game/scoring";
 import { racesToWin } from "@/lib/game/chopped";
-import { CHAMPIONSHIP, CHAMPIONSHIP_INFO, chopRules, DEFAULT_CHOPPED, DEFAULT_LOCK, DEFAULT_PLAYOFFS, isHeadToHead, isOpenPool, rosterSize, STANDINGS, STANDINGS_INFO, type LeagueFormat, type LeagueSettings, type PlayoffRules } from "@/lib/game/settings";
+import { BID_DAYS, CHAMPIONSHIP, CHAMPIONSHIP_INFO, chopRules, DEFAULT_CHOPPED, DEFAULT_LOCK, DEFAULT_PLAYOFFS, DEFAULT_TRADES, DEFAULT_WAIVERS, isHeadToHead, isOpenPool, rosterSize, STANDINGS, STANDINGS_INFO, type LeagueFormat, type LeagueSettings, type PlayoffRules } from "@/lib/game/settings";
 
 export type Rules = { settings: LeagueSettings; scoring: Scoring; maxTeams: number; draftAt: string | null };
 
@@ -111,6 +111,13 @@ export function RulesFields({ format, value, onChange }: { format: LeagueFormat;
   const setChopped = (patch: Partial<LeagueSettings["chopped"]>) => set({ chopped: { ...(settings.chopped ?? DEFAULT_CHOPPED), ...patch } });
   const lock = settings.lineupLock ?? DEFAULT_LOCK;
   const setLock = (patch: Partial<LeagueSettings["lineupLock"]>) => set({ lineupLock: { ...lock, ...patch } });
+  const waivers = settings.waivers ?? DEFAULT_WAIVERS;
+  const setWaivers = (patch: Partial<LeagueSettings["waivers"]>) => set({ waivers: { ...waivers, ...patch } });
+  const trades = settings.trades ?? DEFAULT_TRADES;
+  const setTrades = (patch: Partial<LeagueSettings["trades"]>) => set({ trades: { ...trades, ...patch } });
+  // Bidding is the usual way to share out a chopped team's drivers, so it goes on and off with that.
+  const setStandings = (standings: LeagueSettings["standings"]) =>
+    set({ standings, ...(format === "season_draft" && (standings === "chopped") !== (chopping != null) && { waivers: { ...waivers, bids: standings === "chopped" } }) });
   const setPlayoffs = (patch: Partial<PlayoffRules>) => set({ playoffs: { ...playoffs, ...patch } });
 
   return (
@@ -118,7 +125,7 @@ export function RulesFields({ format, value, onChange }: { format: LeagueFormat;
       {!fixed && <Group title="How to win the league" wide>
         <div className="grid gap-2 sm:grid-cols-3">
           {STANDINGS.map((mode) => (
-            <Choice key={mode} group="standings" name={STANDINGS_INFO[mode].name} text={STANDINGS_INFO[mode].summary} checked={(settings.standings ?? "points") === mode} onChange={() => set({ standings: mode })} />
+            <Choice key={mode} group="standings" name={STANDINGS_INFO[mode].name} text={STANDINGS_INFO[mode].summary} checked={(settings.standings ?? "points") === mode} onChange={() => setStandings(mode)} />
           ))}
         </div>
         {isHeadToHead(settings) && <p className="mt-3 text-sm text-muted">Everyone faces every other team once before any rematches. With an odd number of teams, the one left over faces the average score of the other teams, so nobody sits out a week.</p>}
@@ -130,7 +137,7 @@ export function RulesFields({ format, value, onChange }: { format: LeagueFormat;
             </div>
             <div className="py-2 text-sm text-muted">
               <p className="text-base text-ink">{pace(value.maxTeams, chopping)}</p>
-              <p className="mt-2">A chop becomes official a day after the race, in case NASCAR throws out a result.{format === "season_draft" && settings.freeAgents && " That's when a chopped team's drivers become free agents."} Nobody can join once the first race has started.</p>
+              <p className="mt-2">A chop becomes official a day after the race, in case NASCAR throws out a result.{format === "season_draft" && settings.freeAgents && ` That's when a chopped team's drivers become free agents${waivers.bids ? ", and everyone else can bid on them" : ""}.`} Nobody can join once the first race has started.</p>
             </div>
           </div>
         )}
@@ -247,9 +254,47 @@ export function RulesFields({ format, value, onChange }: { format: LeagueFormat;
         </Group>
       )}
 
+      {format === "season_draft" && (
+        <Group title="Free agents and trades" wide>
+          <div className="grid gap-x-10 gap-y-3 md:grid-cols-2">
+            <div>
+              <Toggle label="Free agents" hint="Managers can swap a driver for one nobody owns." checked={settings.freeAgents} onChange={(freeAgents) => set({ freeAgents })} />
+              {settings.freeAgents && (
+                <>
+                  <div className="mt-1 grid gap-2">
+                    <Choice group="waivers" name="First come, first served" text="Anyone can add a free agent at any time." checked={!waivers.bids} onChange={() => setWaivers({ bids: false })} />
+                    <Choice group="waivers" name="Bidding" text="After each race, managers place secret bids on the drivers nobody owns, and the highest bid wins. Anyone left can then be added for free until the next race." checked={waivers.bids} onChange={() => setWaivers({ bids: true })} />
+                  </div>
+                  {waivers.bids && (
+                    <div className="mt-1">
+                      <NumberField label="Budget" hint="Pretend dollars each team has for the whole season" value={waivers.budget} min={1} max={10_000} onChange={(budget) => setWaivers({ budget })} />
+                      <label className="flex items-center justify-between gap-4 py-2"><span>Bids are opened<span className="block text-sm text-muted">At noon Eastern, or earlier if the next race is close</span></span>
+                        <select className="input w-36 shrink-0" value={waivers.day} onChange={(e) => setWaivers({ day: Number(e.target.value) })}>{Object.entries(BID_DAYS).map(([n, day]) => <option key={n} value={n}>{day}</option>)}</select>
+                      </label>
+                      <p className="text-sm text-muted">A tie goes to the team that&apos;s lower in the standings.</p>
+                    </div>
+                  )}
+                </>
+              )}
+            </div>
+            <div>
+              <Toggle label="Trades" hint="Managers can offer each other drivers, one for one or in any mix that fits both rosters." checked={trades.enabled} onChange={(enabled) => setTrades({ enabled })} />
+              {trades.enabled && (
+                <>
+                  <div className="mt-1 grid gap-2">
+                    <Choice group="review" name="Commissioner approves" text="A trade goes through once the commissioner says yes. Trades with the commissioner's own team don't wait." checked={trades.review === "commissioner"} onChange={() => setTrades({ review: "commissioner" })} />
+                    <Choice group="review" name="No approval" text="A trade goes through as soon as both teams agree." checked={trades.review === "none"} onChange={() => setTrades({ review: "none" })} />
+                  </div>
+                  <Toggle label="Trade deadline" hint="No new trades once NASCAR's playoffs start." checked={trades.deadline === "playoffs"} onChange={(on) => setTrades({ deadline: on ? "playoffs" : "none" })} />
+                </>
+              )}
+            </div>
+          </div>
+        </Group>
+      )}
+
       {format !== "weekly_draft" && !fixed && (
         <Group title="Season rules">
-          {format === "season_draft" && <Toggle label="Free agents" hint="Managers can swap a driver for one nobody owns at any time." checked={settings.freeAgents} onChange={(freeAgents) => set({ freeAgents })} />}
           <Toggle
             label="Carry lineups over"
             hint={format === "season_draft" ? "If someone forgets, last week's lineup runs again. Turned off, we start their best-ranked drivers." : "If someone forgets, last week's lineup runs again and uses those starts. Turned off, they score zero."}

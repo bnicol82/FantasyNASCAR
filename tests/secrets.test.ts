@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { fullTimeAt, stintLocked } from "@/lib/game/full-time";
 import { lineupLocked, type RaceClock } from "@/lib/game/race-window";
-import { isSealed, openIds, sealIds } from "@/lib/lineup-seal";
+import { isSealed, openIds, sealIds } from "@/lib/seal";
 import { initials, parseLogo } from "@/lib/team-logo";
 
 const at = (hours: number) => new Date(Date.UTC(2026, 5, 1, hours));

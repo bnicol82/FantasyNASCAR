@@ -3,7 +3,7 @@
 import { Search } from "lucide-react";
 import Link from "next/link";
 import { useState } from "react";
-import { addDropAction } from "@/app/actions";
+import { addDropAction, cancelBidAction, placeBidAction } from "@/app/actions";
 import { points } from "@/lib/format";
 import { CarNumber } from "./driver";
 import { useAction } from "./use-action";
@@ -12,6 +12,7 @@ export type TableDriver = {
   id: number; name: string; car: string; team: string | null; make: string | null; rank: number; starts: number; wins: number; top5: number; top10: number;
   avgFinish: number | null; points: number; lapsLed: number; owner?: { id: string; name: string } | null;
 };
+type Bidding = { left: number; mine: { id: string; driverId: number; dropId: number | null; amount: number }[] };
 type Key = "rank" | "name" | "points" | "wins" | "top5" | "top10" | "avgFinish" | "lapsLed" | "starts";
 
 const COLUMNS: { key: Key; label: string; wide?: boolean }[] = [
@@ -27,7 +28,7 @@ export function DriverTable({ drivers, base, query: extra = "", roster }: {
   /** Added to each driver link, e.g. "?series=2". */
   query?: string;
   /** Present in season draft leagues where managers can pick up free agents. */
-  roster?: { leagueId: string; myTeamId: string; size: number; canMove: boolean };
+  roster?: { leagueId: string; myTeamId: string; size: number; canMove: boolean; /** Set while free agents have to be bid on. */ bids: Bidding | null };
 }) {
   const [query, setQuery] = useState("");
   const [sort, setSort] = useState<Key>("rank");
@@ -61,7 +62,8 @@ export function DriverTable({ drivers, base, query: extra = "", roster }: {
         </label>
         {showOwner && <label className="flex items-center gap-2"><input type="checkbox" className="size-5 accent-(--action)" checked={freeOnly} onChange={(e) => setFreeOnly(e.target.checked)} />Free agents only</label>}
       </div>
-      {adding && roster && (
+      {adding && roster?.bids && <BidForm key={adding.id} leagueId={roster.leagueId} driver={adding} mine={mine} full={mine.length >= roster.size} bids={roster.bids} onClose={() => setAdding(null)} />}
+      {adding && roster && !roster.bids && (
         <div className="panel mt-4 border-action p-4" role="group" aria-label={`Add ${adding.name}`}>
           <p className="font-bold">{mine.length >= roster.size ? `Who should make room for ${adding.name}?` : `Add ${adding.name} to your team?`}</p>
           <div className="mt-3 flex flex-wrap gap-2">
@@ -78,13 +80,14 @@ export function DriverTable({ drivers, base, query: extra = "", roster }: {
           <tbody className="divide-y divide-line">
             {rows.map((d) => {
               const isMine = roster && d.owner?.id === roster.myTeamId;
+              const bid = roster?.bids?.mine.find((b) => b.driverId === d.id);
               return (
                 <tr key={d.id} className={isMine ? "bg-you" : ""}>
                   <td className="td display text-xl text-muted">{d.rank}</td>
                   <td className="td"><span className="flex items-center gap-3"><CarNumber car={d.car} team={d.team} size="sm" /><span className="min-w-0"><Link href={`${base}/${d.id}${extra}`} className="block font-bold whitespace-nowrap underline-offset-4 hover:text-action hover:underline">{d.name}</Link><span className="block text-sm whitespace-nowrap text-muted"><span className="inline-block max-w-32 truncate align-bottom sm:max-w-none">{d.team}</span>{d.make && <span className="hidden sm:inline">{d.team && ", "}{d.make}</span>}</span></span></span></td>
                   {showOwner && (
                     <td className="td max-w-20 truncate sm:max-w-none">
-                      {d.owner ? (isMine ? "You" : d.owner.name) : roster?.canMove ? <button type="button" className="btn btn-quiet btn-sm" onClick={() => { setError(null); setAdding(d); window.scrollTo({ top: 0, behavior: "smooth" }); }}>Add<span className="sr-only"> {d.name}</span></button> : <span className="text-muted">Free agent</span>}
+                      {d.owner ? (isMine ? "You" : d.owner.name) : roster?.canMove ? <button type="button" className={`btn btn-sm ${bid ? "btn-primary" : "btn-quiet"}`} onClick={() => { setError(null); setAdding(d); window.scrollTo({ top: 0, behavior: "smooth" }); }}>{bid ? `Bid $${bid.amount}` : roster.bids ? "Bid" : "Add"}<span className="sr-only"> {d.name}</span></button> : <span className="text-muted">Free agent</span>}
                     </td>
                   )}
                   {COLUMNS.map((c) => <td key={c.key} className={`td text-right ${c.wide ? "hidden md:table-cell" : ""}`}>{c.key === "avgFinish" ? (d.avgFinish?.toFixed(1) ?? "–") : points(d[c.key] as number)}</td>)}
@@ -96,5 +99,37 @@ export function DriverTable({ drivers, base, query: extra = "", roster }: {
         {!rows.length && <p className="p-4 text-muted">{drivers.length ? "No drivers match." : "No drivers yet. They appear once NASCAR data has loaded."}</p>}
       </div>
     </div>
+  );
+}
+
+/** A secret bid on a free agent, with who would make room for them. */
+function BidForm({ leagueId, driver, mine, full, bids, onClose }: { leagueId: string; driver: TableDriver; mine: TableDriver[]; full: boolean; bids: Bidding; onClose: () => void }) {
+  const current = bids.mine.find((b) => b.driverId === driver.id);
+  const [amount, setAmount] = useState(current ? String(current.amount) : "");
+  const [drop, setDrop] = useState(current?.dropId == null ? "" : String(current.dropId));
+  const { pending, error, run } = useAction();
+  return (
+    <form
+      className="panel mt-4 border-action p-4" aria-label={`Bid on ${driver.name}`}
+      onSubmit={(e) => { e.preventDefault(); run(() => placeBidAction(leagueId, { driverId: driver.id, dropId: drop ? Number(drop) : null, amount: amount === "" ? NaN : Number(amount) }), onClose); }}
+    >
+      <p className="font-bold">{current ? `Change your bid on ${driver.name}` : `Bid on ${driver.name}`}</p>
+      <p className="text-sm text-muted">You have ${points(bids.left)} left for the season. A bid of $0 is fine, and wins if nobody else wants them.</p>
+      <div className="mt-3 grid gap-3 sm:grid-cols-[8rem_minmax(0,18rem)]">
+        <label className="block text-sm font-semibold">Bid in dollars<input className="input mt-1 font-normal" type="number" inputMode="numeric" min={0} max={bids.left} step={1} required value={amount} onChange={(e) => setAmount(e.target.value)} /></label>
+        <label className="block text-sm font-semibold">Drop if you win
+          <select className="input mt-1 font-normal" required={full} value={drop} onChange={(e) => setDrop(e.target.value)}>
+            <option value="">{full ? "Choose a driver" : "Nobody"}</option>
+            {mine.map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}
+          </select>
+        </label>
+      </div>
+      <div className="mt-3 flex flex-wrap gap-2">
+        <button className="btn btn-primary" disabled={pending}>{current ? "Save bid" : "Place bid"}</button>
+        {current && <button type="button" className="btn btn-danger" disabled={pending} onClick={() => run(() => cancelBidAction(leagueId, current.id), onClose)}>Take it back</button>}
+        <button type="button" className="btn btn-quiet" disabled={pending} onClick={onClose}>Cancel</button>
+      </div>
+      {error && <p role="alert" className="mt-3 font-semibold text-stop">{error}</p>}
+    </form>
   );
 }

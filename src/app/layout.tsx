@@ -7,6 +7,8 @@ import { SetupSteps } from "@/components/setup-steps";
 import { ThemeProvider } from "@/components/theme";
 import { getUser, isConfigured } from "@/lib/auth";
 import { ensureBootstrapped, refreshAll, syncHealth } from "@/lib/nascar/sync";
+import { sendReminders } from "@/lib/services/reminders";
+import { claim } from "@/lib/sync-state";
 import { LocalTime } from "@/components/time";
 import "./globals.css";
 
@@ -29,7 +31,11 @@ export default async function RootLayout({ children }: { children: ReactNode }) 
   const configured = isConfigured();
   if (configured) {
     await ensureBootstrapped();
-    after(() => refreshAll().catch((e) => console.error("[sync]", e)));
+    after(async () => {
+      await refreshAll().catch((e) => console.error("[sync]", e));
+      // The hourly job does this too. Here it covers a site without one.
+      if (await claim("reminders", 20 * 60_000)) await sendReminders();
+    });
   }
   const [user, health] = configured ? await Promise.all([getUser(), syncHealth()]) : [null, null];
   return (

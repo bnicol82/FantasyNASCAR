@@ -6,7 +6,7 @@ import { roundPoints, scoreDriver } from "@/lib/game/scoring";
 import { countStarts } from "@/lib/game/starts";
 import { getFullTime, getStints } from "./full-time";
 import type { League } from "./leagues";
-import { getRosters } from "./lineups";
+import { getRosters } from "./rosters";
 import { focusRace, getPointsRaces, getRaceStats } from "./races";
 
 export type StartRow = {

@@ -2,13 +2,14 @@ import "./env";
 import { eq } from "drizzle-orm";
 import { hashPassword } from "better-auth/crypto";
 import { randomUUID } from "node:crypto";
-import { account, db, draftPicks, fullTimeDrivers, leagues, lineups, races, teams, user } from "@/lib/db";
+import { account, db, draftPicks, fullTimeDrivers, leagueMessages, leagues, lineups, races, scoreAdjustments, teams, user } from "@/lib/db";
 import { shuffle } from "@/lib/game/draft";
 import { SCORING_PRESETS } from "@/lib/game/scoring";
 import { DEFAULT_SETTINGS, type LeagueFormat, type LeagueSettings } from "@/lib/game/settings";
 import { refreshAll } from "@/lib/nascar/sync";
 import { getCurrentDraft, startDraft, tickDraft } from "@/lib/services/drafts";
 import { createLeague, getLeague, getTeams, joinLeague } from "@/lib/services/leagues";
+import { offerTrade } from "@/lib/services/moves";
 import { focusRace, getDriverPool, getPointsRaces } from "@/lib/services/races";
 
 /** Fills a development database with a demo login and leagues that are partway through a simulated season. */
@@ -69,7 +70,7 @@ for (const race of [...past, next]) {
   }
 }
 
-const dynasty = await build("Backstretch Keepers", "season_draft", "stats", true, { standings: "head_to_head", playoffs: { ...DEFAULT_SETTINGS.season_draft.playoffs, enabled: true, championship: "points" } });
+const dynasty = await build("Backstretch Keepers", "season_draft", "stats", true, { standings: "head_to_head", playoffs: { ...DEFAULT_SETTINGS.season_draft.playoffs, enabled: true, championship: "points" }, waivers: { bids: true, budget: 100, day: 3 } });
 await dress(dynasty.teams);
 const draft = await tickDraft(dynasty.league, await startDraft(dynasty.league, (await getCurrentDraft(dynasty.league))!), new Date(Date.now() + 86_400_000));
 const picks = await db.select().from(draftPicks).where(eq(draftPicks.draftId, draft.id));
@@ -79,6 +80,20 @@ for (const race of [...past, next]) {
     await db.insert(lineups).values({ teamId: t.id, raceId: race.id, starters: mine.slice(0, 3), garage: mine.slice(3, 4) });
   }
 }
+
+// A trade offer to answer, one still waiting on someone else, and a conversation with something new in it.
+const teamOf = (person: number) => dynasty.teams.find((t) => t.userId === ids[person])!.id;
+const owned = (person: number) => picks.filter((p) => p.teamId === teamOf(person)).map((p) => p.driverId);
+const offer = (from: number, to: number, note: string | null) => offerTrade(dynasty.league, teamOf(from), { toTeamId: teamOf(to), gives: [owned(from)[1]!], gets: [owned(to)[0]!], note });
+await offer(1, 0, "You need help on the short tracks");
+await offer(0, 3, null);
+await db.insert(scoreAdjustments).values({ teamId: teamOf(2), raceId: past.at(-1)!.id, points: -5, reason: "Late to set a lineup three weeks running" });
+const TALK: [number | null, string][] = [
+  [1, "Who else had their best driver wreck on lap 12?"], [2, "Me. Every single week."], [0, "Highlights are up if you can stand to watch: https://www.nascar.com/videos."],
+  [null, `The commissioner changed ${TEAMS[2]}'s score for ${past.at(-1)!.name} by -5. Reason: Late to set a lineup three weeks running`],
+  [2, "Harsh but fair"], [5, "Anyone want to talk trade?\nI have two guys who are great on road courses and no room for them."], [4, "Always"],
+];
+await db.insert(leagueMessages).values(TALK.map(([i, body], n) => ({ leagueId: dynasty.league.id, teamId: i == null ? null : teamOf(i), news: i == null, body, createdAt: new Date(Date.now() - (TALK.length - n) * 47 * 60_000) })));
 
 await build("Thursday Night Draft", "weekly_draft", "nascar", false);
 

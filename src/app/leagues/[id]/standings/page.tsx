@@ -143,13 +143,14 @@ export default async function StandingsPage({ params }: { params: Promise<{ id: 
                   <tr key={s.teamId}>
                     <th scope="row" className="td sticky left-0 max-w-40 truncate bg-panel text-left font-semibold">{byId.get(s.teamId)?.name}</th>
                     {recent.map((r) => {
-                      const p = byRace.get(r.id)?.get(s.teamId)?.points;
+                      const entry = byRace.get(r.id)?.get(s.teamId);
+                      const p = entry?.points;
                       const top = p && p === high.get(r.id);
                       const versusResult = versus ? result(r.id, s.teamId) : null;
                       return (
                         <td key={r.id} className={`td text-right whitespace-nowrap ${p == null ? "text-muted" : top ? `font-bold ${versus ? "" : "text-go"}` : ""}`}>
                           {versusResult && <span className={`mr-1.5 font-bold ${COLOR[versusResult.outcome]}`}>{LETTER[versusResult.outcome]}</span>}
-                          {p == null ? "–" : points(p)}
+                          {p == null ? "–" : points(p)}{entry?.adjustments.length ? <span title="Changed by the commissioner">*</span> : null}
                         </td>
                       );
                     })}
@@ -159,7 +160,7 @@ export default async function StandingsPage({ params }: { params: Promise<{ id: 
             </table>
           </div>
         )}
-        {recent.length > 0 && <p className="mt-2 text-sm text-muted">The best score in each race is in {versus ? "bold" : "green"}. A dash means no lineup.</p>}
+        {recent.length > 0 && <p className="mt-2 text-sm text-muted">The best score in each race is in {versus ? "bold" : "green"}. A dash means no lineup.{recent.some((r) => standings.some((s) => byRace.get(r.id)?.get(s.teamId)?.adjustments.length)) && " An asterisk means the commissioner changed that score."}</p>}
       </section>
     </div>
   );

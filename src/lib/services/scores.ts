@@ -1,6 +1,6 @@
-import { and, inArray } from "drizzle-orm";
+import { and, asc, inArray } from "drizzle-orm";
 import { cache } from "react";
-import { db, lineups } from "@/lib/db";
+import { db, lineups, scoreAdjustments } from "@/lib/db";
 import { runChops, type Chopped, type ChopTeam } from "@/lib/game/chopped";
 import { compareRecords, scoreMatchups, tally, type Matchup, type TeamRecord } from "@/lib/game/matchups";
 import { runPlayoffs, splitSeason, type Playoffs, type PlayoffTeam } from "@/lib/game/playoffs";
@@ -18,6 +18,8 @@ export type TeamRaceScore = {
   /** Garage drivers' scores, shown for comparison. They don't count. */
   garage: { driverId: number; score: DriverScore }[];
   auto: boolean;
+  /** Changes the commissioner made, already included in `points`. */
+  adjustments: { points: number; reason: string }[];
 };
 export type StandingRow = {
   teamId: string; rank: number; points: number; wins: number; best: number; behind: number; lastWeek: number | null;
@@ -47,12 +49,13 @@ export async function computeLeagueScores(league: League) {
   const locked = season.filter((r) => lineupLocked(r, now));
   const raceIds = locked.map((r) => r.id);
 
-  const [stats, pairings, rows] = await Promise.all([
+  const [stats, pairings, rows, adjusted] = await Promise.all([
     getRaceStats(raceIds),
     getPairings(league.id),
     raceIds.length && teams.length
       ? db.select().from(lineups).where(and(inArray(lineups.raceId, raceIds), inArray(lineups.teamId, teams.map((t) => t.id))))
       : Promise.resolve([] as LineupRow[]),
+    teams.length ? db.select().from(scoreAdjustments).where(inArray(scoreAdjustments.teamId, teams.map((t) => t.id))).orderBy(asc(scoreAdjustments.createdAt)) : [],
   ]);
 
   const byRace = new Map<number, Map<string, TeamRaceScore>>();
@@ -70,7 +73,13 @@ export async function computeLeagueScores(league: League) {
         starters,
         garage: l.garage.map(score),
         auto: l.auto,
+        adjustments: [],
       });
+    }
+    // A team without a lineup can still be given points.
+    for (const a of adjusted.filter((x) => x.raceId === race.id)) {
+      const before = scored.get(a.teamId) ?? { points: 0, starters: [], garage: [], auto: false, adjustments: [] };
+      scored.set(a.teamId, { ...before, points: roundPoints(before.points + a.points), adjustments: [...before.adjustments, { points: a.points, reason: a.reason }] });
     }
     byRace.set(race.id, scored);
   }
