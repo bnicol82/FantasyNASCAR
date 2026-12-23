@@ -24,8 +24,16 @@ export const FORMAT_INFO: Record<LeagueFormat, { name: string; short: string; su
   },
 };
 
+export const STANDINGS = ["points", "head_to_head"] as const;
+export const STANDINGS_INFO: Record<(typeof STANDINGS)[number], { name: string; summary: string }> = {
+  points: { name: "Total points", summary: "Every team's points add up all season. The highest total wins the league." },
+  head_to_head: { name: "Head to head", summary: "Face one other team each race. The higher score gets the win, and the best record leads the league. Total points break ties." },
+};
+
 export const settingsSchema = z
   .object({
+    /** Leagues made before this was a choice don't have it stored, so read it with isHeadToHead. */
+    standings: z.enum(STANDINGS).default("points"),
     starters: z.number().int().min(1).max(10),
     garage: z.object({ enabled: z.boolean(), slots: z.number().int().min(1).max(3) }),
     /** Extra roster spots that never score. Only used by season drafts. */
@@ -52,6 +60,7 @@ export type LeagueSettings = z.infer<typeof settingsSchema>;
 
 export const DEFAULT_SETTINGS: Record<LeagueFormat, LeagueSettings> = {
   season_draft: {
+    standings: "points",
     starters: 3,
     garage: { enabled: true, slots: 1 },
     bench: 1,
@@ -61,6 +70,7 @@ export const DEFAULT_SETTINGS: Record<LeagueFormat, LeagueSettings> = {
     carryOver: true,
   },
   weekly_starts: {
+    standings: "points",
     starters: 5,
     garage: { enabled: true, slots: 1 },
     bench: 0,
@@ -70,6 +80,7 @@ export const DEFAULT_SETTINGS: Record<LeagueFormat, LeagueSettings> = {
     carryOver: false,
   },
   weekly_draft: {
+    standings: "points",
     starters: 3,
     garage: { enabled: true, slots: 1 },
     bench: 0,
@@ -79,6 +90,8 @@ export const DEFAULT_SETTINGS: Record<LeagueFormat, LeagueSettings> = {
     carryOver: false,
   },
 };
+
+export const isHeadToHead = (s: LeagueSettings) => s.standings === "head_to_head";
 
 export const garageSlots = (s: LeagueSettings) => (s.garage.enabled ? s.garage.slots : 0);
 

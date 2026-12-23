@@ -62,7 +62,7 @@ for (const race of [...past, next]) {
   }
 }
 
-const dynasty = await build("Backstretch Keepers", "season_draft", "stats", true);
+const dynasty = await build("Backstretch Keepers", "season_draft", "stats", true, { standings: "head_to_head" });
 const draft = await tickDraft(dynasty.league, await startDraft(dynasty.league, (await getCurrentDraft(dynasty.league))!), new Date(Date.now() + 86_400_000));
 const picks = await db.select().from(draftPicks).where(eq(draftPicks.draftId, draft.id));
 for (const race of [...past, next]) {

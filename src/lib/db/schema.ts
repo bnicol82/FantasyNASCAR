@@ -1,6 +1,7 @@
 import {
   boolean, doublePrecision, index, integer, jsonb, pgEnum, pgTable, primaryKey, text, timestamp, unique, uniqueIndex, uuid, bigint,
 } from "drizzle-orm/pg-core";
+import type { Pairing } from "@/lib/game/matchups";
 import type { LeagueSettings } from "@/lib/game/settings";
 import type { Scoring } from "@/lib/game/scoring";
 
@@ -298,13 +299,15 @@ export const garageSwaps = pgTable(
   (t) => [index("garage_swaps_race_idx").on(t.raceId, t.teamId)],
 );
 
-/** Marks that missed lineups for a race have been filled in for a league. */
+/** Marks that a race has locked for a league: missed lineups are filled in and matchups are settled. */
 export const leagueRaces = pgTable(
   "league_races",
   {
     leagueId: uuid("league_id").notNull().references(() => leagues.id, { onDelete: "cascade" }),
     raceId: integer("race_id").notNull().references(() => races.id, { onDelete: "cascade" }),
     lineupsClosedAt: ts("lineups_closed_at").notNull().defaultNow(),
+    /** Who faced whom, in head-to-head leagues. */
+    matchups: jsonb("matchups").$type<Pairing[]>(),
   },
   (t) => [primaryKey({ columns: [t.leagueId, t.raceId] })],
 );

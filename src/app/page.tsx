@@ -3,9 +3,9 @@ import Link from "next/link";
 import { RaceBanner } from "@/components/race-banner";
 import { LocalTime } from "@/components/time";
 import { getUser } from "@/lib/auth";
-import { ordinal, plural, points } from "@/lib/format";
+import { ordinal, plural, points, record } from "@/lib/format";
 import { lineupLocked } from "@/lib/game/race-window";
-import { FORMAT_INFO, FORMATS } from "@/lib/game/settings";
+import { FORMAT_INFO, FORMATS, isHeadToHead } from "@/lib/game/settings";
 import { seriesShort } from "@/lib/nascar/series";
 import { db } from "@/lib/db";
 import { getCurrentDraft } from "@/lib/services/drafts";
@@ -40,11 +40,12 @@ export default async function HomePage() {
                 <Link href={c.href} className="panel grid h-full grid-cols-[1fr_auto] gap-x-4 gap-y-3 p-5 hover:border-action">
                   <div className="min-w-0">
                     <h2 className="display truncate text-3xl uppercase">{c.league.name}</h2>
-                    <p className="text-muted">{FORMAT_INFO[c.league.format].name}, {seriesShort(c.league.seriesId)} {c.league.season}</p>
+                    <p className="text-muted">{FORMAT_INFO[c.league.format].name}{isHeadToHead(c.league.settings) && ", head to head"}, {seriesShort(c.league.seriesId)} {c.league.season}</p>
                   </div>
                   <div className="text-right">
                     <p className="display text-4xl">{c.scored ? ordinal(c.rank) : "–"}</p>
                     <p className="text-sm text-muted">of {plural(c.teamCount, "team")}</p>
+                    {c.scored && c.record && <p className="font-bold">{record(c.record)}</p>}
                   </div>
                   <p className={`col-span-2 border-t border-line pt-3 ${c.urgent ? "font-bold text-caution" : "text-muted"}`}>{c.status}{c.scored && !c.urgent && `. ${points(c.points)} points so far`}</p>
                 </Link>
@@ -63,7 +64,7 @@ async function leagueStatus({ league, team }: Awaited<ReturnType<typeof getMyLea
   const base = `/leagues/${league.id}`;
   const { standings } = await getLeagueScores(league.id);
   const me = standings.find((s) => s.teamId === team.id);
-  const common = { rank: me?.rank ?? 1, points: me?.points ?? 0, scored: (me?.points ?? 0) > 0 || (standings[0]?.points ?? 0) > 0, urgent: false, href: base };
+  const common = { rank: me?.rank ?? 1, points: me?.points ?? 0, record: me?.record ?? null, scored: (me?.points ?? 0) > 0 || (standings[0]?.points ?? 0) > 0, urgent: false, href: base };
   const race = focusRace((await getPointsRaces(league.seriesId, league.season)).filter((r) => r.week! >= league.startWeek));
   if (!race) return { ...common, href: `${base}/standings`, status: "Season complete" };
 
@@ -98,6 +99,7 @@ function Landing({ banner }: { banner: React.ReactNode }) {
       {banner && <div className="border-t border-pit-line">{banner}</div>}
       <section className="mx-auto max-w-6xl px-4 py-12" aria-labelledby="formats">
         <h2 id="formats" className="display text-5xl uppercase">Three ways to play</h2>
+        <p className="mt-3 max-w-xl text-lg text-muted">Play any of them for total points, or head to head against a new opponent each race.</p>
         <div className="mt-6 grid gap-8 md:grid-cols-3">
           {FORMATS.map((f) => (
             <div key={f} className="border-t-4 border-ink pt-4">

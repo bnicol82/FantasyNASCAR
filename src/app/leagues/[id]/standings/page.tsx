@@ -1,17 +1,42 @@
 import type { Metadata } from "next";
 import Link from "next/link";
-import { points } from "@/lib/format";
+import { AVERAGE } from "@/components/matchup";
+import { points, record } from "@/lib/format";
+import { outcome, sideOf } from "@/lib/game/matchups";
+import { lineupLocked } from "@/lib/game/race-window";
+import { isHeadToHead } from "@/lib/game/settings";
 import { requireMember } from "@/lib/services/leagues";
+import { getPairings } from "@/lib/services/matchups";
+import { getPointsRaces } from "@/lib/services/races";
 import { getLeagueScores } from "@/lib/services/scores";
 
 export const metadata: Metadata = { title: "Standings" };
 
+const LETTER = { won: "W", lost: "L", tied: "T" } as const;
+const COLOR = { won: "text-go", lost: "text-stop", tied: "text-muted" } as const;
+
 export default async function StandingsPage({ params }: { params: Promise<{ id: string }> }) {
   const { league, team, teams } = await requireMember((await params).id);
-  const { standings, races, byRace } = await getLeagueScores(league.id);
+  const versus = isHeadToHead(league.settings);
+  const { standings, races, byRace, matchups } = await getLeagueScores(league.id);
   const byId = new Map(teams.map((t) => [t.id, t]));
   const recent = [...races].reverse();
   const high = new Map(races.map((r) => [r.id, Math.max(0, ...[...(byRace.get(r.id)?.values() ?? [])].map((s) => s.points))]));
+  /** How a team did in a finished race's matchup. */
+  const result = (raceId: number, teamId: string) => {
+    const side = races.find((r) => r.id === raceId)?.status === "final" && high.get(raceId) ? matchups.get(raceId)?.map((m) => sideOf(m, teamId)).find(Boolean) : null;
+    return side ? { ...side, outcome: outcome(side) } : null;
+  };
+
+  const [pairings, season] = await Promise.all([getPairings(league.id), getPointsRaces(league.seriesId, league.season)]);
+  const now = new Date();
+  /** Your opponent in every race. */
+  const schedule = season.flatMap((race) => {
+    const pair = pairings.get(race.id)?.find((p) => p.includes(team.id));
+    if (!pair) return [];
+    const opponent = pair[0] === team.id ? pair[1] : pair[0];
+    return [{ race, name: opponent ? byId.get(opponent)!.name : AVERAGE, done: result(race.id, team.id), locked: lineupLocked(race, now) }];
+  });
 
   return (
     <div className="mx-auto max-w-6xl space-y-8 px-4 py-6">
@@ -20,23 +45,50 @@ export default async function StandingsPage({ params }: { params: Promise<{ id: 
         <div className="panel overflow-x-auto">
           <table className="w-full">
             <thead className="border-b border-line">
-              <tr><th className="th">Rank</th><th className="th">Team</th><th className="th text-right">Points</th><th className="th text-right">Behind</th><th className="th hidden text-right sm:table-cell">Race wins</th><th className="th hidden text-right sm:table-cell">Best race</th></tr>
+              <tr>
+                <th className="th">Rank</th><th className="th">Team</th>
+                {versus && <th className="th text-right">Record</th>}
+                <th className="th text-right">Points</th>
+                <th className={`th text-right ${versus ? "hidden sm:table-cell" : ""}`}>{versus ? "Against" : "Behind"}</th>
+                {!versus && <th className="th hidden text-right sm:table-cell">Race wins</th>}
+                <th className="th hidden text-right sm:table-cell">Best race</th>
+              </tr>
             </thead>
             <tbody className="divide-y divide-line">
               {standings.map((s) => (
                 <tr key={s.teamId} className={s.teamId === team.id ? "bg-you" : ""}>
                   <td className="td display text-3xl">{s.rank}</td>
                   <td className="td"><Link href={`/leagues/${league.id}/starts?team=${s.teamId}`} className="block font-bold underline-offset-4 hover:text-action hover:underline">{byId.get(s.teamId)?.name}</Link><span className="block text-sm text-muted">{byId.get(s.teamId)?.managerName}</span></td>
-                  <td className="td display text-right text-3xl">{points(s.points)}</td>
-                  <td className="td text-right text-muted">{s.behind ? `-${points(s.behind)}` : "Leader"}</td>
-                  <td className="td hidden text-right sm:table-cell">{s.wins}</td>
+                  {s.record && <td className="td display text-right text-3xl whitespace-nowrap">{record(s.record)}</td>}
+                  <td className={`td text-right ${versus ? "" : "display text-3xl"}`}>{points(s.points)}</td>
+                  {s.record ? <td className="td hidden text-right text-muted sm:table-cell">{points(s.record.against)}</td> : <td className="td text-right text-muted">{s.behind ? `-${points(s.behind)}` : "Leader"}</td>}
+                  {!versus && <td className="td hidden text-right sm:table-cell">{s.wins}</td>}
                   <td className="td hidden text-right sm:table-cell">{points(s.best)}</td>
                 </tr>
               ))}
             </tbody>
           </table>
         </div>
+        {versus && <p className="mt-2 text-sm text-muted">Ranked by record, then total points. A race counts once it&apos;s final.</p>}
       </section>
+
+      {schedule.length > 0 && (
+        <section aria-labelledby="schedule">
+          <h2 id="schedule" className="display mb-3 text-3xl uppercase">Your matchups</h2>
+          <ol className="panel grid grid-cols-1 gap-x-8 px-4 sm:grid-cols-2 lg:grid-cols-3">
+            {schedule.map(({ race, name, done, locked }) => (
+              <li key={race.id} className="border-b border-line py-2">
+                <Link href={`/leagues/${league.id}/scoreboard?week=${race.week}`} className="flex items-center justify-between gap-3 hover:text-action">
+                  <span className="min-w-0"><span className="block truncate font-semibold">{name}</span><span className="block truncate text-sm text-muted">{race.week}. {race.name}</span></span>
+                  {done ? (
+                    <span className="shrink-0 text-right"><strong className={COLOR[done.outcome]}>{LETTER[done.outcome]}</strong><span className="block text-sm text-muted tabular-nums">{points(done.points)} to {points(done.against)}</span></span>
+                  ) : <span className="shrink-0 text-sm text-muted">{race.status === "live" ? "Live" : locked ? "Locked" : "Upcoming"}</span>}
+                </Link>
+              </li>
+            ))}
+          </ol>
+        </section>
+      )}
 
       <section aria-labelledby="by-race">
         <h2 id="by-race" className="display mb-3 text-3xl uppercase">Race by race</h2>
@@ -54,7 +106,14 @@ export default async function StandingsPage({ params }: { params: Promise<{ id: 
                     <th scope="row" className="td sticky left-0 max-w-40 truncate bg-panel text-left font-semibold">{byId.get(s.teamId)?.name}</th>
                     {recent.map((r) => {
                       const p = byRace.get(r.id)?.get(s.teamId)?.points;
-                      return <td key={r.id} className={`td text-right ${p && p === high.get(r.id) ? "font-bold text-go" : p == null ? "text-muted" : ""}`}>{p == null ? "–" : points(p)}</td>;
+                      const top = p && p === high.get(r.id);
+                      const versusResult = versus ? result(r.id, s.teamId) : null;
+                      return (
+                        <td key={r.id} className={`td text-right whitespace-nowrap ${p == null ? "text-muted" : top ? `font-bold ${versus ? "" : "text-go"}` : ""}`}>
+                          {versusResult && <span className={`mr-1.5 font-bold ${COLOR[versusResult.outcome]}`}>{LETTER[versusResult.outcome]}</span>}
+                          {p == null ? "–" : points(p)}
+                        </td>
+                      );
                     })}
                   </tr>
                 ))}
@@ -62,7 +121,7 @@ export default async function StandingsPage({ params }: { params: Promise<{ id: 
             </table>
           </div>
         )}
-        {recent.length > 0 && <p className="mt-2 text-sm text-muted">The best score in each race is in green. A dash means no lineup.</p>}
+        {recent.length > 0 && <p className="mt-2 text-sm text-muted">The best score in each race is in {versus ? "bold" : "green"}. A dash means no lineup.</p>}
       </section>
     </div>
   );

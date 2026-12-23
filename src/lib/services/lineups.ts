@@ -3,10 +3,11 @@ import { cache } from "react";
 import { db, draftPicks, drafts, drivers, garageSwaps, leagueRaces, leagues, lineups, races, rosterDrivers, teams, type Conn } from "@/lib/db";
 import { defaultLineup, swapGarage, validateLineup, type Lineup, type LineupContext } from "@/lib/game/lineup";
 import { GARAGE_MESSAGES, garageWindow, lineupLocked } from "@/lib/game/race-window";
-import { rosterSize } from "@/lib/game/settings";
+import { isHeadToHead, rosterSize } from "@/lib/game/settings";
 import { refreshLive } from "@/lib/nascar/sync";
 import { draftPool, getCurrentDraft, overdueWeeklyDrafts, tickDraft } from "./drafts";
 import { GameError, type League } from "./leagues";
+import { planRound } from "./matchups";
 import { getDriverPool, getPointsRaces, type Race } from "./races";
 
 const nameLookup = async (ids: number[]) => {
@@ -107,7 +108,7 @@ export async function swapDuringRace(league: League, teamId: string, raceId: num
 
 /* ---------- keeping a league up to date ---------- */
 
-/** Finish due drafts and fill in missed lineups. Runs before a league is shown or changed; cheap when there's nothing to do. */
+/** Finish due drafts, fill in missed lineups and settle matchups. Runs before a league is shown or changed; cheap when there's nothing to do. */
 export const settleLeague = cache(async (league: League) => {
   const current = await getCurrentDraft(league);
   for (const draft of [...(await overdueWeeklyDrafts(league.id)), ...(current ? [current] : [])]) {
@@ -131,10 +132,11 @@ async function closeLineups(league: League) {
 }
 
 async function closeRace(league: League, race: Race) {
-  const members = await db.select().from(teams).where(eq(teams.leagueId, league.id));
+  const members = await db.select().from(teams).where(eq(teams.leagueId, league.id)).orderBy(asc(teams.createdAt), asc(teams.id));
+  const matchups = isHeadToHead(league.settings) ? planRound(league, members, race) : null;
   const owned = new Map(await Promise.all(members.map(async (t) => [t.id, await ownedDrivers(league, t.id, race.id)] as const)));
   await db.transaction(async (tx) => {
-    const claimed = await tx.insert(leagueRaces).values({ leagueId: league.id, raceId: race.id }).onConflictDoNothing().returning();
+    const claimed = await tx.insert(leagueRaces).values({ leagueId: league.id, raceId: race.id, matchups }).onConflictDoNothing().returning();
     if (!claimed.length) return;
     for (const team of members) {
       if (team.createdAt > race.scheduledAt) continue;

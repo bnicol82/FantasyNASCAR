@@ -3,7 +3,7 @@
 import { useId, useState, type ReactNode } from "react";
 import { duration, plural } from "@/lib/format";
 import { SCORING_PRESETS, type Scoring } from "@/lib/game/scoring";
-import { rosterSize, type LeagueFormat, type LeagueSettings } from "@/lib/game/settings";
+import { isHeadToHead, rosterSize, STANDINGS, STANDINGS_INFO, type LeagueFormat, type LeagueSettings } from "@/lib/game/settings";
 
 export type Rules = { settings: LeagueSettings; scoring: Scoring; maxTeams: number; draftAt: string | null };
 
@@ -52,6 +52,16 @@ function Toggle({ label, hint, checked, onChange, disabled }: { label: string; h
   );
 }
 
+function Choice({ group, name, text, checked, onChange }: { group: string; name: string; text: string; checked: boolean; onChange: () => void }) {
+  return (
+    <label className={`rounded-md border p-3 has-focus-visible:outline-2 ${checked ? "border-action bg-you" : "border-line"}`}>
+      <input type="radio" name={group} className="sr-only" checked={checked} onChange={onChange} />
+      <span className="block font-bold">{name}</span>
+      <span className="mt-1 block text-sm text-muted">{text}</span>
+    </label>
+  );
+}
+
 function Group({ title, wide, children }: { title: string; wide?: boolean; children: ReactNode }) {
   return (
     <fieldset className={`panel min-w-0 p-4 sm:p-5 ${wide ? "lg:col-span-2" : ""}`}>
@@ -87,6 +97,15 @@ export function RulesFields({ format, value, onChange }: { format: LeagueFormat;
 
   return (
     <div className="grid gap-4 lg:grid-cols-2">
+      <Group title="How to win the league" wide>
+        <div className="grid gap-2 sm:grid-cols-2">
+          {STANDINGS.map((mode) => (
+            <Choice key={mode} group="standings" name={STANDINGS_INFO[mode].name} text={STANDINGS_INFO[mode].summary} checked={isHeadToHead(settings) === (mode === "head_to_head")} onChange={() => set({ standings: mode })} />
+          ))}
+        </div>
+        {isHeadToHead(settings) && <p className="mt-3 text-sm text-muted">Everyone faces every other team once before any rematches. With an odd number of teams, the one left over faces the average score of the other teams, so nobody sits out a week.</p>}
+      </Group>
+
       <Group title="Teams and lineups">
         <NumberField label="Team limit" value={value.maxTeams} min={2} max={100} onChange={(maxTeams) => onChange({ ...value, maxTeams })} />
         <NumberField label="Starters" hint="Drivers who score each race" value={settings.starters} min={1} max={10} onChange={(starters) => set({ starters })} />
@@ -157,11 +176,7 @@ export function RulesFields({ format, value, onChange }: { format: LeagueFormat;
       <Group title="Scoring" wide>
         <div className="grid gap-2 sm:grid-cols-3">
           {PRESETS.map((p) => (
-            <label key={p.key} className={`rounded-md border p-3 has-focus-visible:outline-2 ${scoring.preset === p.key ? "border-action bg-you" : "border-line"}`}>
-              <input type="radio" name="scoring" className="sr-only" checked={scoring.preset === p.key} onChange={() => onChange({ ...value, scoring: p.key === "custom" ? { ...scoring, preset: "custom" } : SCORING_PRESETS[p.key] })} />
-              <span className="block font-bold">{p.name}</span>
-              <span className="mt-1 block text-sm text-muted">{p.text}</span>
-            </label>
+            <Choice key={p.key} group="scoring" name={p.name} text={p.text} checked={scoring.preset === p.key} onChange={() => onChange({ ...value, scoring: p.key === "custom" ? { ...scoring, preset: "custom" } : SCORING_PRESETS[p.key] })} />
           ))}
         </div>
         {custom ? <ScoringEditor scoring={scoring} onChange={score} /> : <div className="mt-4"><ScoringSummary scoring={scoring} /></div>}

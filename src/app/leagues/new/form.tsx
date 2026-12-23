@@ -22,6 +22,14 @@ export function NewLeagueForm({ seasons, userName }: { seasons: { seriesId: numb
   const [seasonIndex, setSeasonIndex] = useState(0);
   const chosen = seasons[seasonIndex]!;
 
+  // How the league is won doesn't depend on the format, so the choice survives looking at another one.
+  const change = (next: Rules) =>
+    setRules((all) => {
+      const { standings } = next.settings;
+      const keep = (f: LeagueFormat) => (f === format ? next : { ...all[f], settings: { ...all[f].settings, standings } });
+      return { season_draft: keep("season_draft"), weekly_starts: keep("weekly_starts"), weekly_draft: keep("weekly_draft") };
+    });
+
   const submit = () =>
     run(
       () => createLeagueAction({ name, teamName: teamName || `${userName} Racing`.slice(0, 40), seriesId: chosen.seriesId, season: chosen.season, format, ...rules[format] }),
@@ -53,7 +61,7 @@ export function NewLeagueForm({ seasons, userName }: { seasons: { seriesId: numb
         </label>
       </fieldset>
 
-      <RulesFields key={format} format={format} value={rules[format]} onChange={(next) => setRules({ ...rules, [format]: next })} />
+      <RulesFields key={format} format={format} value={rules[format]} onChange={change} />
 
       <div className="flex flex-wrap items-center gap-4">
         <button className="btn btn-primary" disabled={pending}>{pending ? "Creating…" : "Create league"}</button>

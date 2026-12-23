@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import { AVERAGE, AVERAGE_NOTE, standingNote } from "@/components/matchup";
 import { RaceBanner } from "@/components/race-banner";
 import { Scoreboard } from "@/components/race-room";
 import { WeekPicker } from "@/components/week-picker";
@@ -6,8 +7,10 @@ import { lineupLocked } from "@/lib/game/race-window";
 import { garageSlots } from "@/lib/game/settings";
 import { requireMember } from "@/lib/services/leagues";
 import { getRaceView } from "@/lib/services/live";
+import { getPairings } from "@/lib/services/matchups";
 import { getPointsRaces } from "@/lib/services/races";
-import { pickRace, toBanner } from "@/lib/services/view";
+import { getLeagueScores } from "@/lib/services/scores";
+import { pickRace, teamNames, toBanner } from "@/lib/services/view";
 
 export const metadata: Metadata = { title: "Scoreboard" };
 
@@ -23,10 +26,29 @@ export default async function ScoreboardPage({ params, searchParams }: { params:
   const usesGarage = garageSlots(league.settings) > 0;
   const picker = <WeekPicker base={`/leagues/${league.id}/scoreboard`} week={race.week!} weeks={races.map((r) => ({ week: r.week!, name: r.name }))} />;
   if (!lineupLocked(race, now)) {
+    const [pairs, { standings }] = await Promise.all([getPairings(league.id).then((all) => all.get(race.id) ?? []), getLeagueScores(league.id)]);
+    const side = (id: string | null) => (
+      <div key={id ?? "average"} className={`px-4 py-3 ${id === team.id ? "bg-you" : ""}`}>
+        <p className="truncate font-bold">{id ? teams.find((t) => t.id === id)!.name : AVERAGE}</p>
+        <p className="text-sm text-muted">{id ? standingNote(standings.find((s) => s.teamId === id)!) : AVERAGE_NOTE}</p>
+      </div>
+    );
     return (
       <>
         <RaceBanner race={toBanner(race)} garage={usesGarage} started={false}>{picker}</RaceBanner>
-        <p className="mx-auto max-w-6xl px-4 py-8 text-muted">Scores start at the green flag. Everyone&apos;s lineup stays hidden until then.</p>
+        <div className="mx-auto max-w-6xl px-4 py-6">
+          {pairs.length > 0 && (
+            <>
+              <h2 className="display mb-3 text-3xl uppercase">Matchups</h2>
+              <ul className="mb-5 grid gap-3 md:grid-cols-2">
+                {[...pairs].sort((x, y) => Number(y.includes(team.id)) - Number(x.includes(team.id))).map((p) => (
+                  <li key={p[0]} className={`panel divide-y divide-line overflow-hidden ${p.includes(team.id) ? "border-action" : ""}`}>{(p[1] === team.id ? [p[1], p[0]] : p).map(side)}</li>
+                ))}
+              </ul>
+            </>
+          )}
+          <p className="text-muted">Scores start at the green flag. Everyone&apos;s lineup stays hidden until lineups lock.{pairs.length > 0 && teams.length < league.maxTeams && " These matchups can change if a team joins or leaves before then."}</p>
+        </div>
       </>
     );
   }
@@ -35,7 +57,7 @@ export default async function ScoreboardPage({ params, searchParams }: { params:
       key={race.id}
       leagueId={league.id}
       initial={await getRaceView(league, race, team.id)}
-      teams={Object.fromEntries(teams.map((t) => [t.id, { name: t.name, manager: t.managerName }]))}
+      teams={teamNames(teams)}
       myTeamId={team.id}
       usesGarage={usesGarage}
       picker={picker}

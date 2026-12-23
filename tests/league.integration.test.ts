@@ -1,4 +1,4 @@
-import { and, eq } from "drizzle-orm";
+import { and, eq, sql } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/node-postgres";
 import { migrate } from "drizzle-orm/node-postgres/migrator";
 import { Client } from "pg";
@@ -19,12 +19,13 @@ describe.skipIf(!url)("leagues, end to end", () => {
   let nextRace: { id: number; week: number | null };
 
   async function load() {
-    const [dbm, sync, leagues, drafts, lineups, scores, races, settings, scoring, starts, driver, news, odds] = await Promise.all([
+    const [dbm, sync, leagues, drafts, lineups, scores, races, settings, scoring, starts, driver, news, odds, live, matchups] = await Promise.all([
       import("@/lib/db"), import("@/lib/nascar/sync"), import("@/lib/services/leagues"), import("@/lib/services/drafts"),
       import("@/lib/services/lineups"), import("@/lib/services/scores"), import("@/lib/services/races"), import("@/lib/game/settings"), import("@/lib/game/scoring"),
       import("@/lib/services/starts"), import("@/lib/services/drivers"), import("@/lib/services/news"), import("@/lib/services/odds"),
+      import("@/lib/services/live"), import("@/lib/services/matchups"),
     ]);
-    return { ...dbm, ...sync, ...leagues, ...drafts, ...lineups, ...scores, ...races, ...settings, ...scoring, ...starts, ...driver, ...news, ...odds };
+    return { ...dbm, ...sync, ...leagues, ...drafts, ...lineups, ...scores, ...races, ...settings, ...scoring, ...starts, ...driver, ...news, ...odds, ...live, ...matchups };
   }
 
   beforeAll(async () => {
@@ -189,7 +190,7 @@ describe.skipIf(!url)("leagues, end to end", () => {
   });
 
   it("closes the garage when stage 3 starts and scores the final lineup", async () => {
-    const starts = await league("weekly_starts", (s) => { s.starters = 2; });
+    const starts = await league("weekly_starts", (s) => { s.starters = 2; s.standings = "head_to_head"; });
     const season_ = await league("season_draft");
     const weekly = await league("weekly_draft");
     const lonely = await league("weekly_draft", undefined, ["ann"]);
@@ -206,10 +207,24 @@ describe.skipIf(!url)("leagues, end to end", () => {
     const board = async () => (await m.getLeagueStarts(starts.l, starts.teams.map((t) => t.id))).teams.get(ann)!;
     expect(await board()).toEqual([]);
 
+    // Ben can see who he's up against, but not what anyone is running, until lineups lock.
+    const ben = starts.team("ben");
+    await m.saveLineup(starts.l, ben, nextRace.id, { starters: [c, d], garage: [] });
+    const watch = async (teamId: string) => m.getRaceView(starts.l, await raceRow(nextRace.id), teamId);
+    const secret = await watch(ben);
+    expect(secret.teams.every((t) => !t.starters.length && !t.garage.length && t.points === 0)).toBe(true);
+    expect(secret).toMatchObject({ matchups: [], myLineup: { starters: [c, d] } });
+    expect((await m.getLeagueScores(starts.l.id)).byRace.has(nextRace.id)).toBe(false);
+    const upcoming = (await m.getPairings(starts.l.id)).get(nextRace.id)!;
+    expect(upcoming).toEqual([[starts.team("cat"), null], [ann, ben]]);
+
     // Green flag. Phoenix-style stages: 60, 125, 127, so stage 3 starts after lap 185.
     await setStart(nextRace.id, -5);
     // These teams joined seconds ago; a team that joins after the green flag rightly gets no lineup.
-    await m.db.update(m.teams).set({ createdAt: new Date(Date.now() - 3_600_000) });
+    await m.db.update(m.teams).set({ createdAt: sql`${m.teams.createdAt} - interval '1 hour'` });
+    // The clock has run out but the race hasn't gone green: lineups are final, so everyone's can be seen.
+    expect((await watch(ann)).teams.find((t) => t.teamId === ben)!.starters).toEqual([c, d]);
+    expect((await m.getLeagueScores(starts.l.id)).races).toEqual([]);
     sim.holdLap(60);
     await expect(m.saveLineup(starts.l, ann, nextRace.id, { starters: [d], garage: [] })).rejects.toThrow(/locked/);
     await m.swapDuringRace(starts.l, ann, nextRace.id, b, c);
@@ -218,6 +233,10 @@ describe.skipIf(!url)("leagues, end to end", () => {
 
     const live = await raceRow(nextRace.id);
     expect(live).toMatchObject({ status: "live", currentLap: 60 });
+    // Matchups move with the race, but nobody has a win until it's over.
+    const during = await watch(ann);
+    expect(during.matchups[1]).toMatchObject({ a: ann, b: ben, aPoints: during.myPoints, bPoints: during.teams.find((t) => t.teamId === ben)!.points });
+    expect(during.teams.every((t) => t.record!.won + t.record!.lost + t.record!.tied === 0)).toBe(true);
     expect((await m.getRaceStats([nextRace.id])).get(nextRace.id)!.get(a)!.stages).toHaveProperty("1");
 
     // Last lap of stage 2 is fine; the moment the leader finishes it, it's over.
@@ -244,7 +263,32 @@ describe.skipIf(!url)("leagues, end to end", () => {
     const expected = m.roundPoints([b, c].reduce((sum, id) => sum + m.scoreDriver(stats.get(id)!, m.SCORING_PRESETS.nascar).total, 0));
     expect(expected).toBeGreaterThan(0);
     expect(byRace.get(nextRace.id)!.get(ann)!.points).toBe(expected);
-    expect(standings[0]).toMatchObject({ teamId: ann, points: expected, wins: 1, rank: 1 });
+    // Ann raced ben. Cat, the odd one out without a lineup, raced the average of the two.
+    const benPoints = byRace.get(nextRace.id)!.get(ben)!.points;
+    expect(benPoints).toBeGreaterThan(0);
+    expect(benPoints).not.toBe(expected);
+    const row = (id: string) => standings.find((s) => s.teamId === id)!;
+    const [first, second] = expected > benPoints ? [ann, ben] : [ben, ann];
+    expect(row(first)).toMatchObject({ rank: 1, record: { won: 1, lost: 0, tied: 0, against: Math.min(expected, benPoints) } });
+    expect(row(second)).toMatchObject({ rank: 2, record: { won: 0, lost: 1, tied: 0, against: Math.max(expected, benPoints) } });
+    expect(row(ann)).toMatchObject({ points: expected });
+    expect(row(starts.team("cat"))).toMatchObject({ rank: 3, points: 0, record: { won: 0, lost: 1, tied: 0, against: m.roundPoints((expected + benPoints) / 2) } });
+
+    // A late arrival changes who meets from here on, never what already happened.
+    const before = (await m.getPairings(starts.l.id)).get(nextRace.id);
+    expect(before).toEqual(upcoming);
+    await m.db.update(m.leagues).set({ maxTeams: 4 }).where(eq(m.leagues.id, starts.l.id));
+    await m.db.insert(m.user).values({ id: "eve", name: "eve", email: "eve@example.com" });
+    await m.joinLeague("eve", starts.l.inviteCode, "late racing");
+    const after = await m.getPairings(starts.l.id);
+    expect(after.get(nextRace.id)).toEqual(before);
+    expect([...after.values()][1]!.every(([, b]) => b != null)).toBe(true);
+    // If someone leaves, whoever faced them is measured against the average instead.
+    await m.db.delete(m.teams).where(eq(m.teams.id, ben));
+    expect((await m.getPairings(starts.l.id)).get(nextRace.id)).toEqual([[starts.team("cat"), null], [ann, null]]);
+    // Leagues playing for total points have no matchups or records.
+    expect((await m.getPairings(season_.l.id)).size).toBe(0);
+    expect((await m.getLeagueScores(season_.l.id)).standings.every((s) => s.record == null)).toBe(true);
     // Everyone can now see who ran, after the garage swaps, and nothing about next week.
     const next = (await m.getPointsRaces(1, season))[4]!;
     await m.saveLineup(starts.l, ann, next.id, { starters: [b, d], garage: [] });
@@ -252,7 +296,7 @@ describe.skipIf(!url)("leagues, end to end", () => {
     expect((await board()).map((r) => [r.driverId, r.count, r.left]).sort()).toEqual([[b, 1, cap - 1], [c, 1, cap - 1]].sort());
     expect((await board()).find((r) => r.driverId === b)).toMatchObject({ races: [{ week: 4, finish: stats.get(b)!.finish }] });
     // Nobody's capped starts get spent for them.
-    expect(await lineupOf(starts.team("ben"), nextRace.id)).toBeUndefined();
+    expect(await lineupOf(starts.team("cat"), nextRace.id)).toBeUndefined();
 
     // Drafted leagues fill in for people who forgot.
     await m.settleLeague(season_.l);

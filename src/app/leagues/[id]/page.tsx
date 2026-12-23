@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import { redirect } from "next/navigation";
 import { LineupEditor, type LineupDriver } from "@/components/lineup-editor";
+import { AVERAGE, AVERAGE_NOTE, MatchupStrip, standingNote } from "@/components/matchup";
 import { RaceBanner } from "@/components/race-banner";
 import { RaceGarage } from "@/components/race-room";
 import { WeekPicker } from "@/components/week-picker";
@@ -9,17 +10,19 @@ import { lineupLocked } from "@/lib/game/race-window";
 import { startsLeft } from "@/lib/game/lineup";
 import { garageSlots } from "@/lib/game/settings";
 import { getCurrentDraft } from "@/lib/services/drafts";
-import { requireMember } from "@/lib/services/leagues";
+import { requireMember, type League, type Team } from "@/lib/services/leagues";
 import { ownedDrivers, settleLeague, startsUsed } from "@/lib/services/lineups";
 import { getRaceView } from "@/lib/services/live";
 import { getOdds } from "@/lib/services/odds";
+import { getPairings } from "@/lib/services/matchups";
 import { getDriverPool, getEntries, getPointsRaces } from "@/lib/services/races";
-import { pickRace, toBanner } from "@/lib/services/view";
+import { getLeagueScores } from "@/lib/services/scores";
+import { pickRace, teamNames, toBanner } from "@/lib/services/view";
 
 export const metadata: Metadata = { title: "Lineup" };
 
 export default async function LineupPage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<{ week?: string }> }) {
-  const { league, team, isCommissioner } = await requireMember((await params).id);
+  const { league, team, teams, isCommissioner } = await requireMember((await params).id);
   await settleLeague(league);
   const base = `/leagues/${league.id}`;
 
@@ -33,7 +36,7 @@ export default async function LineupPage({ params, searchParams }: { params: Pro
   const picker = <WeekPicker base={base} week={race.week!} weeks={races.map((r) => ({ week: r.week!, name: r.name }))} />;
   const slots = garageSlots(league.settings);
   if (lineupLocked(race, new Date())) {
-    return <RaceGarage key={race.id} leagueId={league.id} initial={await getRaceView(league, race, team.id)} usesGarage={slots > 0} picker={picker} />;
+    return <RaceGarage key={race.id} leagueId={league.id} initial={await getRaceView(league, race, team.id)} teams={teamNames(teams)} myTeamId={team.id} usesGarage={slots > 0} picker={picker} />;
   }
 
   const [saved, owned, used, pool, entries, odds] = await Promise.all([
@@ -59,6 +62,7 @@ export default async function LineupPage({ params, searchParams }: { params: Pro
   return (
     <>
       <RaceBanner race={toBanner(race)} garage={slots > 0} started={false}>{picker}</RaceBanner>
+      <UpcomingMatchup league={league} raceId={race.id} myTeamId={team.id} teams={teams} />
       <LineupEditor
         key={`${race.id}-${saved?.updatedAt.getTime() ?? 0}`}
         leagueId={league.id}
@@ -76,4 +80,14 @@ export default async function LineupPage({ params, searchParams }: { params: Pro
       />
     </>
   );
+}
+
+/** Who you face next. Their lineup stays hidden until the race locks. */
+async function UpcomingMatchup({ league, raceId, myTeamId, teams }: { league: League; raceId: number; myTeamId: string; teams: Team[] }) {
+  const pair = (await getPairings(league.id)).get(raceId)?.find((p) => p.includes(myTeamId));
+  if (!pair) return null;
+  const { standings } = await getLeagueScores(league.id);
+  const side = (id: string | null) =>
+    id ? { name: teams.find((t) => t.id === id)!.name, note: standingNote(standings.find((s) => s.teamId === id)!), points: null } : { name: AVERAGE, note: AVERAGE_NOTE, points: null };
+  return <MatchupStrip you={side(myTeamId)} opponent={side(pair[0] === myTeamId ? pair[1] : pair[0])} result="Lineups are hidden until they lock" />;
 }

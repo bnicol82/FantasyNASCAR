@@ -1,8 +1,12 @@
 import { and, inArray } from "drizzle-orm";
 import { cache } from "react";
 import { db, lineups } from "@/lib/db";
+import { compareRecords, scoreMatchups, tally, type Matchup, type TeamRecord } from "@/lib/game/matchups";
+import { lineupLocked } from "@/lib/game/race-window";
 import { roundPoints, scoreDriver, type DriverScore } from "@/lib/game/scoring";
+import { isHeadToHead } from "@/lib/game/settings";
 import { getLeague, getTeams } from "./leagues";
+import { getPairings } from "./matchups";
 import { getPointsRaces, getRaceStats, type Race } from "./races";
 
 export type LineupRow = typeof lineups.$inferSelect;
@@ -13,30 +17,37 @@ export type TeamRaceScore = {
   garage: { driverId: number; score: DriverScore }[];
   auto: boolean;
 };
-export type StandingRow = { teamId: string; rank: number; points: number; wins: number; best: number; behind: number; lastWeek: number | null };
+export type StandingRow = {
+  teamId: string; rank: number; points: number; wins: number; best: number; behind: number; lastWeek: number | null;
+  /** Only in head-to-head leagues. */
+  record: TeamRecord | null;
+};
 
 const EMPTY: DriverScore = { total: 0, lines: [] };
 
 /**
- * Scores every started race for a league from the stored results. Nothing is cached in the database, so a
+ * Scores every race that has locked for a league from the stored results. Nothing is cached in the database, so a
  * penalty NASCAR hands out on Tuesday shows up in the standings the next time they are opened.
  */
 export const getLeagueScores = cache(async (leagueId: string) => {
   const league = (await getLeague(leagueId))!;
   const teams = await getTeams(leagueId);
   const all = await getPointsRaces(league.seriesId, league.season);
-  const races = all.filter((r) => r.week! >= league.startWeek && r.status !== "scheduled");
-  const raceIds = races.map((r) => r.id);
+  // Lineups are a secret until they lock, so nothing about a later race may be read here.
+  const now = new Date();
+  const locked = all.filter((r) => r.week! >= league.startWeek && lineupLocked(r, now));
+  const raceIds = locked.map((r) => r.id);
 
-  const [stats, rows] = await Promise.all([
+  const [stats, pairings, rows] = await Promise.all([
     getRaceStats(raceIds),
+    getPairings(leagueId),
     raceIds.length && teams.length
       ? db.select().from(lineups).where(and(inArray(lineups.raceId, raceIds), inArray(lineups.teamId, teams.map((t) => t.id))))
       : Promise.resolve([] as LineupRow[]),
   ]);
 
   const byRace = new Map<number, Map<string, TeamRaceScore>>();
-  for (const race of races) {
+  for (const race of locked) {
     const field = stats.get(race.id);
     const score = (driverId: number) => {
       const s = field?.get(driverId);
@@ -54,11 +65,24 @@ export const getLeagueScores = cache(async (leagueId: string) => {
     }
     byRace.set(race.id, scored);
   }
-  return { races, byRace, standings: rankTeams(teams.map((t) => t.id), races, byRace) };
+  const matchups = new Map<number, Matchup[]>(
+    locked.map((race) => [race.id, scoreMatchups(pairings.get(race.id) ?? [], (id) => byRace.get(race.id)?.get(id)?.points ?? 0)]),
+  );
+  // Between the scheduled start and the green flag lineups can be seen, but there's nothing to add up.
+  const races = locked.filter((r) => r.status !== "scheduled");
+  const ids = teams.map((t) => t.id);
+  const records = isHeadToHead(league.settings) ? tally(ids, races.filter((r) => r.status === "final").map((r) => matchups.get(r.id)!)) : null;
+  return { races, byRace, matchups, standings: rankTeams(ids, races, byRace, records) };
 });
 
-export function rankTeams(teamIds: string[], races: Pick<Race, "id" | "status">[], byRace: Map<number, Map<string, Pick<TeamRaceScore, "points">>>): StandingRow[] {
-  const rows = teamIds.map((teamId) => ({ teamId, points: 0, wins: 0, best: 0, lastWeek: null as number | null }));
+/** By record when there is one, then by points. */
+export function rankTeams(
+  teamIds: string[],
+  races: Pick<Race, "id" | "status">[],
+  byRace: Map<number, Map<string, Pick<TeamRaceScore, "points">>>,
+  records: Map<string, TeamRecord> | null = null,
+): StandingRow[] {
+  const rows = teamIds.map((teamId) => ({ teamId, points: 0, wins: 0, best: 0, lastWeek: null as number | null, record: records?.get(teamId) ?? null }));
   for (const race of races) {
     const scored = byRace.get(race.id);
     if (!scored?.size) continue;
@@ -72,12 +96,14 @@ export function rankTeams(teamIds: string[], races: Pick<Race, "id" | "status">[
     }
   }
   // Ties go to weekly wins, then the best single race.
-  rows.sort((a, b) => b.points - a.points || b.wins - a.wins || b.best - a.best);
+  const compare = (a: (typeof rows)[number], b: (typeof rows)[number]) =>
+    (a.record && b.record ? compareRecords(a.record, b.record) : 0) || b.points - a.points || b.wins - a.wins || b.best - a.best;
+  rows.sort(compare);
   const leader = rows[0]?.points ?? 0;
   let rank = 0;
   return rows.map((row, i) => {
     const prev = rows[i - 1];
-    if (!prev || prev.points !== row.points || prev.wins !== row.wins || prev.best !== row.best) rank = i + 1;
+    if (!prev || compare(prev, row) !== 0) rank = i + 1;
     return { ...row, rank, behind: roundPoints(leader - row.points) };
   });
 }

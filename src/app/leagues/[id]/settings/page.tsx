@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
 import { duration, plural } from "@/lib/format";
-import { FORMAT_INFO, garageSlots } from "@/lib/game/settings";
+import { FORMAT_INFO, garageSlots, isHeadToHead, STANDINGS_INFO } from "@/lib/game/settings";
 import { ScoringSummary } from "@/components/rules-fields";
 import { db } from "@/lib/db";
 import { requireMember, rulesLocked } from "@/lib/services/leagues";
@@ -18,6 +18,7 @@ export default async function SettingsPage({ params }: { params: Promise<{ id: s
   const slots = garageSlots(s);
   const rules: [string, string][] = [
     ["Format", FORMAT_INFO[league.format].name],
+    ["Won by", isHeadToHead(s) ? "Head-to-head record, then total points" : STANDINGS_INFO.points.name],
     ["Counts from", `Race ${league.startWeek}`],
     ["Starters", String(s.starters)],
     ["Garage", slots ? `${plural(slots, "driver")}, swaps close when stage 3 starts` : "Not used"],
@@ -31,7 +32,7 @@ export default async function SettingsPage({ params }: { params: Promise<{ id: s
     <div className="mx-auto max-w-6xl space-y-8 px-4 py-6">
       <InviteBox code={league.inviteCode} open={teams.length < league.maxTeams && !(league.format === "season_draft" && draft?.status !== "scheduled")} spots={league.maxTeams - teams.length} />
       <div className="grid gap-8 lg:grid-cols-2">
-        <TeamList leagueId={league.id} myTeamId={team.id} commissionerId={league.commissionerId} isCommissioner={isCommissioner} teams={teams.map((t) => ({ id: t.id, name: t.name, manager: t.managerName, userId: t.userId }))} />
+        <TeamList leagueId={league.id} myTeamId={team.id} commissionerId={league.commissionerId} isCommissioner={isCommissioner} headToHead={isHeadToHead(s)} teams={teams.map((t) => ({ id: t.id, name: t.name, manager: t.managerName, userId: t.userId }))} />
         <section aria-labelledby="rules">
           <h2 id="rules" className="display mb-3 text-3xl uppercase">Rules</h2>
           <dl className="panel divide-y divide-line px-4">

@@ -8,7 +8,7 @@ import { getLeagueScores } from "./scores";
 
 /** Everything the scoreboard and the in-race garage need, shaped for polling. */
 export async function getRaceView(league: League, race: Race, myTeamId: string) {
-  const [entries, { byRace, standings }, mine, swaps] = await Promise.all([
+  const [entries, { byRace, matchups, standings }, mine, swaps] = await Promise.all([
     getEntries(race.id),
     getLeagueScores(league.id),
     db.query.lineups.findFirst({ where: and(eq(lineups.teamId, myTeamId), eq(lineups.raceId, race.id)) }),
@@ -29,7 +29,7 @@ export async function getRaceView(league: League, race: Race, myTeamId: string) 
     })),
     teams: standings
       .map((s) => ({
-        teamId: s.teamId, seasonPoints: s.points, seasonRank: s.rank,
+        teamId: s.teamId, seasonPoints: s.points, seasonRank: s.rank, record: s.record,
         points: scored?.get(s.teamId)?.points ?? 0,
         starters: scored?.get(s.teamId)?.starters.map((d) => d.driverId) ?? [],
         garage: scored?.get(s.teamId)?.garage.map((d) => d.driverId) ?? [],
@@ -37,6 +37,8 @@ export async function getRaceView(league: League, race: Race, myTeamId: string) 
         swaps: swaps.filter((w) => w.teamId === s.teamId).map((w) => ({ out: w.outDriverId, in: w.inDriverId, lap: w.lap })),
       }))
       .sort((a, b) => b.points - a.points),
+    /** Empty unless the league is head to head and the race has locked. */
+    matchups: matchups.get(race.id) ?? [],
     myPoints: scored?.get(myTeamId)?.points ?? 0,
     myLineup: mine ? { starters: mine.starters, garage: mine.garage, auto: mine.auto } : null,
   };

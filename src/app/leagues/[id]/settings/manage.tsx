@@ -28,8 +28,8 @@ export function InviteBox({ code, open, spots }: { code: string; open: boolean; 
   );
 }
 
-export function TeamList({ leagueId, teams, myTeamId, commissionerId, isCommissioner }: {
-  leagueId: string; teams: { id: string; name: string; manager: string; userId: string }[]; myTeamId: string; commissionerId: string; isCommissioner: boolean;
+export function TeamList({ leagueId, teams, myTeamId, commissionerId, isCommissioner, headToHead }: {
+  leagueId: string; teams: { id: string; name: string; manager: string; userId: string }[]; myTeamId: string; commissionerId: string; isCommissioner: boolean; headToHead: boolean;
 }) {
   const router = useRouter();
   const [editing, setEditing] = useState(false);
@@ -67,7 +67,7 @@ export function TeamList({ leagueId, teams, myTeamId, commissionerId, isCommissi
           );
         })}
       </ul>
-      {confirm && <p className="mt-2 text-sm text-muted">Leaving deletes the team&apos;s lineups and scores for good.</p>}
+      {confirm && <p className="mt-2 text-sm text-muted">Leaving deletes the team&apos;s lineups and scores for good.{headToHead && " Matchups against it will count against the league average instead, which can change past results."}</p>}
       {error && <p role="alert" className="mt-2 font-semibold text-stop">{error}</p>}
     </section>
   );

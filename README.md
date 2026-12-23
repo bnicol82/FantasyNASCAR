@@ -8,6 +8,8 @@ Private fantasy leagues for NASCAR's Cup, O'Reilly and Truck series, with live s
 - **Weekly starts**: pick anyone each week, but each driver can only start a limited number of times (10 by default).
 - **Weekly draft**: rosters reset, and everyone drafts again before each race.
 
+**Winning the league**: any format can be played for total points, or head to head. Head to head pairs teams for each race; the higher score gets the win, and standings go by record, then total points.
+
 **Garage**: park a backup driver, then swap them in for a starter during the race. Swaps close for good when stage 3 starts.
 
 **Scoring**: NASCAR's own points, a ready-made stats system, or your own numbers for laps completed, laps led, every finishing position, win/top 3/top 5/top 10 bonuses, stage points, stage wins, poles, positions gained, fastest lap and DNFs.
@@ -67,7 +69,8 @@ Tests that play whole leagues need a throwaway database, which they **erase**: `
 - **Data** comes from the public JSON files behind nascar.com (`cf.nascar.com`). They're undocumented, so NASCAR could change them; everything that reads them is in `src/lib/nascar/`.
 - **News** on driver pages comes from the RSS feeds of Yahoo Sports, ESPN, Motorsport.com and Frontstretch. The app shows headlines and links to the story. To add a source, see `src/lib/news/sync.ts`.
 - **Vegas odds** are pasted in by the commissioner on the Lineup tab (weekly starts leagues), because no free, licensed feed covers NASCAR. `src/lib/game/odds.ts` reads the pasted list; an automatic source would only need to write to `race_odds`.
-- **Starts** by other teams are counted only once a race's lineups have locked, so nobody's upcoming lineup leaks.
+- **Starts** by other teams are counted only once a race's lineups have locked, so nobody's upcoming lineup leaks. The scoreboard and live feed follow the same rule.
+- **Matchups** are a round robin worked out from who's in the league (`src/lib/game/matchups.ts`), and saved per race when lineups lock so late arrivals can't change past results. With an odd number of teams, the one left over faces the average score of the others.
 - **Refreshing**: there's no always-on worker. Page views refresh stale data in the background, open race pages poll every 12 seconds, and a daily job covers quiet days.
 - **Garage lock**: every swap asks NASCAR for the current lap first. If the feed can't confirm that stage 3 hasn't started, the swap is refused.
 - **Scores** are worked out from stored results each time, so later penalties and corrections carry through on their own.
