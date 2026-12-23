@@ -3,13 +3,17 @@
 import { ArrowDownUp, Plus, Search, Warehouse, X } from "lucide-react";
 import { useMemo, useState } from "react";
 import { saveLineupAction } from "@/app/actions";
+import { formatOdds, oddsChance } from "@/lib/game/odds";
 import { DriverName, DriverPhoto, NumberPlate } from "./driver";
+import { OddsPanel } from "./odds-panel";
 import { useAction } from "./use-action";
 
 export type LineupDriver = {
   id: number; first: string; last: string; name: string; photo: string | null; car: string; team: string | null;
   avgFinish: number | null; points: number; top10: number; starts: number; recent: number[];
   startsLeft: number | null; entered: boolean;
+  /** American odds to win this race. */
+  odds: number | null;
 };
 
 type Slots = { starters: (number | null)[]; garage: (number | null)[] };
@@ -18,9 +22,12 @@ type Spot = { area: "starters" | "garage"; index: number };
 const pad = (ids: number[], size: number) => Array.from({ length: size }, (_, i) => ids[i] ?? null);
 const filled = (ids: (number | null)[]) => ids.filter((d): d is number => d != null);
 
+const chance = (d: LineupDriver) => (d.odds == null ? -1 : oddsChance(d.odds));
+
 const SORTS = {
   points: { label: "Season points", by: (a: LineupDriver, b: LineupDriver) => b.points - a.points },
   avg: { label: "Average finish", by: (a: LineupDriver, b: LineupDriver) => (a.avgFinish ?? 99) - (b.avgFinish ?? 99) },
+  odds: { label: "Vegas odds", by: (a: LineupDriver, b: LineupDriver) => chance(b) - chance(a) || b.points - a.points },
   starts: { label: "Starts left", by: (a: LineupDriver, b: LineupDriver) => (b.startsLeft ?? 0) - (a.startsLeft ?? 0) || b.points - a.points },
   name: { label: "Name", by: (a: LineupDriver, b: LineupDriver) => a.last.localeCompare(b.last) },
 };
@@ -38,6 +45,9 @@ export function LineupEditor(props: {
   ownedOnly: boolean;
   /** Set before the season's first result, when the numbers shown are last season's. */
   oldStats: number | null;
+  /** When this race's odds were added, or null without any. */
+  oddsAt: string | null;
+  canEditOdds: boolean;
 }) {
   const { drivers, startCap } = props;
   const byId = useMemo(() => new Map(drivers.map((d) => [d.id, d])), [drivers]);
@@ -82,6 +92,7 @@ export function LineupEditor(props: {
   const list = drivers
     .filter((d) => !used.has(d.id) && `${d.name} ${d.car} ${d.team ?? ""}`.toLowerCase().includes(query.trim().toLowerCase()))
     .sort(SORTS[sort].by);
+  const hasOdds = props.oddsAt != null;
   const openStarters = slots.starters.filter((d) => d == null).length;
 
   const card = (spot: Spot) => {
@@ -166,6 +177,9 @@ export function LineupEditor(props: {
           )}
         </div>
         {props.oldStats && <p className="mt-2 text-sm text-muted">Stats are from {props.oldStats} until this season&apos;s first results.</p>}
+        {!props.ownedOnly && (hasOdds || sort === "odds") && (
+          <OddsPanel leagueId={props.leagueId} raceId={props.raceId} updatedAt={props.oddsAt} canEdit={props.canEditOdds} drivers={drivers} onSaved={() => setSort("odds")} />
+        )}
         <ul className="panel mt-3 divide-y divide-line">
           {list.length === 0 && (
             <li className="p-4 text-muted">
@@ -175,15 +189,17 @@ export function LineupEditor(props: {
           {list.map((d) => {
             const spent = d.startsLeft === 0;
             return (
-              <li key={d.id} className={`grid grid-cols-[auto_1fr_auto] items-center gap-3 px-3 py-2 sm:grid-cols-[auto_minmax(0,1fr)_repeat(4,5.5rem)_auto] ${spent || !d.entered ? "text-muted" : ""}`}>
+              <li key={d.id} className={`grid items-center gap-3 px-3 py-2 ${hasOdds ? "grid-cols-[auto_minmax(0,1fr)_auto_auto] sm:grid-cols-[auto_minmax(0,1fr)_repeat(5,5rem)_auto]" : "grid-cols-[auto_1fr_auto] sm:grid-cols-[auto_minmax(0,1fr)_repeat(4,5.5rem)_auto]"} ${spent || !d.entered ? "text-muted" : ""}`}>
                 <NumberPlate car={d.car} team={d.team} />
                 <div className="min-w-0">
                   <p className="truncate font-bold">{d.name}</p>
                   <p className="truncate text-sm text-muted">
+                    {/* The line gets cut short on phones, so what matters most goes first. */}
+                    <span className="sm:hidden">{d.startsLeft != null && `${d.startsLeft} left, `}{d.avgFinish != null && `avg ${d.avgFinish.toFixed(1)}, `}</span>
                     {d.entered ? (d.team ?? "Independent") : "Not entered this week"}
-                    <span className="sm:hidden">{d.avgFinish != null && `, avg ${d.avgFinish.toFixed(1)}`}{d.startsLeft != null && `, ${d.startsLeft} left`}</span>
                   </p>
                 </div>
+                {hasOdds && <Stat label="Odds" value={d.odds == null ? "–" : formatOdds(d.odds)} always />}
                 <Stat label="Points" value={d.points} />
                 <Stat label="Avg finish" value={d.avgFinish?.toFixed(1) ?? "–"} />
                 <Stat label="Last 3" value={d.recent.slice(0, 3).join(", ") || "–"} />
@@ -216,9 +232,9 @@ export function LineupEditor(props: {
   );
 }
 
-function Stat({ label, value }: { label: string; value: string | number }) {
+function Stat({ label, value, always = false }: { label: string; value: string | number; /** Shown on phones too. */ always?: boolean }) {
   return (
-    <div className="hidden text-right sm:block">
+    <div className={`text-right ${always ? "" : "hidden sm:block"}`}>
       <p className="font-semibold tabular-nums">{value}</p>
       <p className="text-xs text-muted">{label}</p>
     </div>

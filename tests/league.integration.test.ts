@@ -19,12 +19,12 @@ describe.skipIf(!url)("leagues, end to end", () => {
   let nextRace: { id: number; week: number | null };
 
   async function load() {
-    const [dbm, sync, leagues, drafts, lineups, scores, races, settings, scoring, starts, driver, news] = await Promise.all([
+    const [dbm, sync, leagues, drafts, lineups, scores, races, settings, scoring, starts, driver, news, odds] = await Promise.all([
       import("@/lib/db"), import("@/lib/nascar/sync"), import("@/lib/services/leagues"), import("@/lib/services/drafts"),
       import("@/lib/services/lineups"), import("@/lib/services/scores"), import("@/lib/services/races"), import("@/lib/game/settings"), import("@/lib/game/scoring"),
-      import("@/lib/services/starts"), import("@/lib/services/drivers"), import("@/lib/services/news"),
+      import("@/lib/services/starts"), import("@/lib/services/drivers"), import("@/lib/services/news"), import("@/lib/services/odds"),
     ]);
-    return { ...dbm, ...sync, ...leagues, ...drafts, ...lineups, ...scores, ...races, ...settings, ...scoring, ...starts, ...driver, ...news };
+    return { ...dbm, ...sync, ...leagues, ...drafts, ...lineups, ...scores, ...races, ...settings, ...scoring, ...starts, ...driver, ...news, ...odds };
   }
 
   beforeAll(async () => {
@@ -174,6 +174,18 @@ describe.skipIf(!url)("leagues, end to end", () => {
     const [, , , , , w6, w7] = await m.getPointsRaces(1, season);
     const tabs = await Promise.allSettled([w6!, w7!].map((w) => m.saveLineup(l, team("ben"), w.id, { starters: [c], garage: [] })));
     expect(tabs.map((t) => t.status).sort()).toEqual(["fulfilled", "rejected"]);
+  });
+
+  it("keeps each league's odds to itself and replaces them whole", async () => {
+    const [a, b] = [await league("weekly_starts"), await league("weekly_starts")];
+    expect(await m.getOdds(a.l.id, nextRace.id)).toBeNull();
+    expect(await m.saveOdds(a.l, nextRace.id, "Kyle Larson +450\nDaniel Suarez +6000")).toBe(2);
+    expect((await m.getOdds(a.l.id, nextRace.id))!.lines).toEqual(new Map([[4030, 450], [4113, 6000]]));
+    await m.saveOdds(a.l, nextRace.id, "Denny Hamlin 5-1");
+    expect((await m.getOdds(a.l.id, nextRace.id))!.lines).toEqual(new Map([[1361, 500]]));
+    await expect(m.saveOdds(a.l, nextRace.id, "nothing here")).rejects.toThrow(/No odds found/);
+    await expect(m.saveOdds(a.l, 12, "Kyle Larson +450")).rejects.toThrow(/isn't part of/);
+    expect(await m.getOdds(b.l.id, nextRace.id)).toBeNull();
   });
 
   it("closes the garage when stage 3 starts and scores the final lineup", async () => {

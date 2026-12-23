@@ -12,13 +12,14 @@ import { getCurrentDraft } from "@/lib/services/drafts";
 import { requireMember } from "@/lib/services/leagues";
 import { ownedDrivers, settleLeague, startsUsed } from "@/lib/services/lineups";
 import { getRaceView } from "@/lib/services/live";
+import { getOdds } from "@/lib/services/odds";
 import { getDriverPool, getEntries, getPointsRaces } from "@/lib/services/races";
 import { pickRace, toBanner } from "@/lib/services/view";
 
 export const metadata: Metadata = { title: "Lineup" };
 
 export default async function LineupPage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<{ week?: string }> }) {
-  const { league, team } = await requireMember((await params).id);
+  const { league, team, isCommissioner } = await requireMember((await params).id);
   await settleLeague(league);
   const base = `/leagues/${league.id}`;
 
@@ -35,12 +36,13 @@ export default async function LineupPage({ params, searchParams }: { params: Pro
     return <RaceGarage key={race.id} leagueId={league.id} initial={await getRaceView(league, race, team.id)} usesGarage={slots > 0} picker={picker} />;
   }
 
-  const [saved, owned, used, pool, entries] = await Promise.all([
+  const [saved, owned, used, pool, entries, odds] = await Promise.all([
     db.query.lineups.findFirst({ where: (l, { and, eq }) => and(eq(l.teamId, team.id), eq(l.raceId, race.id)) }),
     ownedDrivers(league, team.id, race.id),
     startsUsed(league, team.id, race),
     getDriverPool(league.seriesId, league.season),
     getEntries(race.id),
+    getOdds(league.id, race.id),
   ]);
   const eligible = new Set(owned);
   const entered = new Map(entries.map((e) => [e.entry.driverId, e.entry]));
@@ -51,6 +53,7 @@ export default async function LineupPage({ params, searchParams }: { params: Pro
       avgFinish: d.avgFinish, points: d.points, top10: d.top10, starts: d.starts, recent: d.recent,
       startsLeft: startsLeft({ settings: league.settings, startsUsed: used }, d.id),
       entered: entered.size === 0 || entered.has(d.id),
+      odds: odds?.lines.get(d.id) ?? null,
     }));
 
   return (
@@ -67,6 +70,8 @@ export default async function LineupPage({ params, searchParams }: { params: Pro
         initial={{ starters: saved?.starters ?? [], garage: saved?.garage ?? [] }}
         auto={saved?.auto ?? false}
         ownedOnly={league.format !== "weekly_starts"}
+        oddsAt={odds?.updatedAt.toISOString() ?? null}
+        canEditOdds={isCommissioner}
         oldStats={pool.statsSeason < league.season ? pool.statsSeason : null}
       />
     </>

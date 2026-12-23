@@ -271,6 +271,18 @@ export const lineups = pgTable(
   (t) => [primaryKey({ columns: [t.teamId, t.raceId] })],
 );
 
+/** Race winner odds a league's commissioner has entered, as American odds by driver id. */
+export const raceOdds = pgTable(
+  "race_odds",
+  {
+    leagueId: uuid("league_id").notNull().references(() => leagues.id, { onDelete: "cascade" }),
+    raceId: integer("race_id").notNull().references(() => races.id, { onDelete: "cascade" }),
+    lines: jsonb("lines").$type<Record<string, number>>().notNull(),
+    updatedAt: ts("updated_at").notNull().defaultNow(),
+  },
+  (t) => [primaryKey({ columns: [t.leagueId, t.raceId] })],
+);
+
 export const garageSwaps = pgTable(
   "garage_swaps",
   {

@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { namePattern, parseFeed, toWords } from "@/lib/news/parse";
+import { namePattern, toWords } from "@/lib/names";
+import { parseFeed } from "@/lib/news/parse";
 
 const item = (over: Partial<Record<"title" | "link" | "description" | "pubDate" | "extra", string>> = {}) => {
   const i = { title: "Headline", link: "https://news.example/story/1/", description: "", pubDate: "Tue, 22 Dec 2026 15:36:21 +0000", extra: "", ...over };

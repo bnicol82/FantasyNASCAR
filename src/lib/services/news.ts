@@ -1,7 +1,7 @@
 import { desc, sql } from "drizzle-orm";
 import { cache } from "react";
 import { db, newsStories } from "@/lib/db";
-import { namePattern, toWords } from "@/lib/news/parse";
+import { namePattern, toWords } from "@/lib/names";
 import { refreshNews } from "@/lib/news/sync";
 
 export type Headline = { id: string; source: string; title: string; url: string; publishedAt: Date };

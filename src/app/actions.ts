@@ -11,6 +11,7 @@ import { FORMATS, rosterSize, settingsSchema } from "@/lib/game/settings";
 import { commissionerDraftAction, makePick } from "@/lib/services/drafts";
 import { createLeague, GameError, joinLeague, requireMember, rulesLocked } from "@/lib/services/leagues";
 import { addDrop, saveLineup, swapDuringRace } from "@/lib/services/lineups";
+import { saveOdds } from "@/lib/services/odds";
 
 export type Result<T = void> = { ok: true; data: T } | { ok: false; error: string };
 
@@ -72,6 +73,15 @@ const lineupInput = z.object({ starters: z.array(driverId).max(10), garage: z.ar
 export async function saveLineupAction(leagueId: string, raceId: number, lineup: z.input<typeof lineupInput>): Promise<Result> {
   const { league, team } = await requireMember(uuid.parse(leagueId));
   return run(async () => void (await saveLineup(league, team.id, z.number().int().parse(raceId), lineupInput.parse(lineup))));
+}
+
+/** Returns how many drivers the pasted text had odds for. */
+export async function saveOddsAction(leagueId: string, raceId: number, text: string): Promise<Result<number>> {
+  const { league, isCommissioner } = await requireMember(uuid.parse(leagueId));
+  return run(async () => {
+    if (!isCommissioner) throw new GameError("Only the commissioner can add odds.");
+    return saveOdds(league, z.number().int().parse(raceId), z.string().max(20_000, "That's a lot of text. Paste just the list of odds.").parse(text));
+  });
 }
 
 export async function swapGarageAction(leagueId: string, raceId: number, starterId: number, garageId: number): Promise<Result> {

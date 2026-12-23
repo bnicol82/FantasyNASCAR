@@ -1,31 +1,7 @@
 import { XMLParser } from "fast-xml-parser";
+import { toWords } from "@/lib/names";
 
 export type Story = { id: string; source: string; title: string; url: string; words: string; publishedAt: Date };
-
-/** Plain lowercase words with single spaces, so "Suárez's" and "A.J." compare the way people type them. */
-export function toWords(text: string): string {
-  return text
-    .normalize("NFKD")
-    .replace(/\p{M}/gu, "")
-    .toLowerCase()
-    .replace(/[’‘`]/g, "'")
-    .replace(/'s\b/g, "")
-    .replace(/[.']/g, "")
-    .replace(/[^a-z0-9]+/g, " ")
-    .trim();
-}
-
-/**
- * Regular expression that finds a driver in toWords() text. Reporters drop "Jr." and spell out middle initials, so
- * "John H. Nemechek" also has to match "John Hunter Nemechek".
- */
-export function namePattern(fullName: string): string | null {
-  const parts = toWords(fullName).split(" ").filter((w) => !["jr", "sr", "ii", "iii", "iv"].includes(w));
-  // A lone surname like "Bell" would match far too much.
-  if (parts.length < 2) return null;
-  const body = parts.map((w, i) => (i > 0 && i < parts.length - 1 && w.length === 1 ? `${w}[a-z]*` : w)).join(" ");
-  return `(^| )${body}( |$)`;
-}
 
 const parser = new XMLParser({ htmlEntities: true, parseTagValue: false, trimValues: true, isArray: (name) => name === "item" || name === "category" });
 const text = (v: unknown): string => (typeof v === "string" ? v : v && typeof v === "object" && "#text" in v ? String(v["#text"]) : "");
