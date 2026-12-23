@@ -1,4 +1,4 @@
-import { garageSlots, type LateRules, type LeagueFormat, type LeagueSettings } from "./settings";
+import { garageSlots, isOpenPool, type LateRules, type LeagueFormat, type LeagueSettings } from "./settings";
 
 export type Lineup = { starters: number[]; garage: number[] };
 
@@ -27,7 +27,7 @@ export function validateLineup(
 ): string | null {
   const { settings } = ctx;
   const all = [...lineup.starters, ...lineup.garage];
-  if (lineup.starters.length > settings.starters) return `You can start ${settings.starters} drivers.`;
+  if (lineup.starters.length > settings.starters) return `You can start ${settings.starters} driver${settings.starters === 1 ? "" : "s"}.`;
   const slots = garageSlots(settings);
   if (lineup.garage.length > slots) {
     return slots ? `Your garage holds ${slots} driver${slots === 1 ? "" : "s"}.` : "This league doesn't use a garage.";
@@ -73,7 +73,7 @@ export function swapGarage(lineup: Lineup, starterId: number, garageId: number):
 /**
  * Lineup for a team that never set one.
  * Drafted leagues fill from the drivers the team owns, since those are theirs anyway.
- * Weekly starts leagues only reuse last week's picks, and only when the league allows it, because choosing
+ * Leagues where anyone can be picked only reuse last week's picks, and only when the league allows it, because choosing
  * drivers for someone would spend their limited starts.
  */
 export function defaultLineup(input: {
@@ -87,7 +87,7 @@ export function defaultLineup(input: {
   const usable = (id: number) => ctx.eligible.has(id) && startsLeft(ctx, id) !== 0;
   const slots = garageSlots(ctx.settings);
 
-  if (format === "weekly_starts") {
+  if (isOpenPool(format)) {
     if (!ctx.settings.carryOver || !previous) return null;
     const starters = previous.starters.filter(usable).slice(0, ctx.settings.starters);
     const garage = previous.garage.filter((d) => usable(d) && !starters.includes(d)).slice(0, slots);

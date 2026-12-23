@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
 import { duration, plural, points } from "@/lib/format";
-import { CHAMPIONSHIP_INFO, describeLate, FORMAT_INFO, fullTimeSlots, garageSlots, isHeadToHead, lateRules, playoffRules, STANDINGS_INFO } from "@/lib/game/settings";
+import { CHAMPIONSHIP_INFO, chopRules, describeLate, FORMAT_INFO, fullTimeSlots, garageSlots, isHeadToHead, isOpenPool, lateRules, playoffRules, STANDINGS_INFO } from "@/lib/game/settings";
 import { ScoringSummary } from "@/components/rules-fields";
 import { db } from "@/lib/db";
 import { getFullTime } from "@/lib/services/full-time";
@@ -15,6 +15,7 @@ export default async function SettingsPage({ params }: { params: Promise<{ id: s
   const s = league.settings;
   const playoffs = playoffRules(s);
   const late = lateRules(s);
+  const chopping = chopRules(s);
   const [fullTime, pool, locked, draft] = await Promise.all([
     getFullTime(league, team.id),
     getDriverPool(league.seriesId, league.season),
@@ -24,26 +25,28 @@ export default async function SettingsPage({ params }: { params: Promise<{ id: s
   const slots = garageSlots(s);
   const rules: [string, string][] = [
     ["Format", FORMAT_INFO[league.format].name],
-    ["Won by", isHeadToHead(s) ? "Head-to-head record, then total points" : STANDINGS_INFO.points.name],
+    ["Won by", isHeadToHead(s) ? "Head-to-head record, then total points" : chopping ? "Last team standing" : STANDINGS_INFO.points.name],
+    ...(chopping ? ([["Chopped", `Lowest ${chopping.out === 1 ? "score" : `${chopping.out} scores`}, ${chopping.every === 1 ? "every race" : `every ${chopping.every} races`}`]] as [string, string][]) : []),
     ["Counts from", `Race ${league.startWeek}`],
     ...(playoffs ? ([
       ["Playoffs", `Top ${playoffs.teams} teams, total points`],
       ["Playoff bonus", Array.from({ length: playoffs.teams }, (_, i) => points(playoffs.bonus[i] ?? 0)).join(", ")],
       ["Champion", CHAMPIONSHIP_INFO[playoffs.championship].name],
-    ] as [string, string][]) : [["Playoffs", "None"]] as [string, string][]),
+    ] as [string, string][]) : chopping || league.format === "one_and_done" ? [] : [["Playoffs", "None"]] as [string, string][]),
     ["Starters", String(s.starters)],
     ["Garage", slots ? `${plural(slots, "driver")}, swaps close when stage 3 starts` : "Not used"],
     ["Lineups lock", late ? "When qualifying starts" : "When the race starts"],
     ...(late ? ([["After qualifying starts", describeLate(late)]] as [string, string][]) : []),
     ...(league.format === "season_draft" ? ([["Bench", String(s.bench)], ["Free agents", s.freeAgents ? (late ? "Open, except between qualifying and the race" : "Open all season") : "Not allowed"]] as [string, string][]) : []),
+    ...(league.format === "one_and_done" ? ([["Starts per driver", "One all season"]] as [string, string][]) : []),
     ...(league.format === "weekly_starts" ? ([["Starts per driver", s.startCap.enabled ? `${s.startCap.max}${s.startCap.resetForPlayoffs ? ", reset for the postseason" : " for the season"}` : "Unlimited"], ...(s.startCap.enabled ? [["Full-time drivers", fullTimeSlots(s) ? `${fullTimeSlots(s)} per team` : "None"]] : [])] as [string, string][]) : []),
     ...(league.format === "weekly_draft" ? ([["Draft opens", `${plural(s.draft.hoursBeforeRace, "hour")} before ${late ? "qualifying" : "each race"}`], ["Draft order", { random: "Random", rotate: "Rotates each week", reverse_standings: "Last place picks first" }[s.draft.order]]] as [string, string][]) : []),
-    ...(league.format !== "weekly_starts" ? ([["Time per pick", duration(s.draft.pickSeconds)]] as [string, string][]) : []),
-    ["Missed lineups", s.carryOver ? "Last week's lineup runs again" : league.format === "weekly_starts" ? "Score zero" : "Filled from your drivers"],
+    ...(!isOpenPool(league.format) ? ([["Time per pick", duration(s.draft.pickSeconds)]] as [string, string][]) : []),
+    ["Missed lineups", s.carryOver ? "Last week's lineup runs again" : isOpenPool(league.format) ? "Score zero" : "Filled from your drivers"],
   ];
   return (
     <div className="mx-auto max-w-6xl space-y-8 px-4 py-6">
-      <InviteBox code={league.inviteCode} open={teams.length < league.maxTeams && !(league.format === "season_draft" && draft?.status !== "scheduled")} spots={league.maxTeams - teams.length} />
+      <InviteBox code={league.inviteCode} open={teams.length < league.maxTeams && !(league.format === "season_draft" && draft?.status !== "scheduled") && !(chopping && locked)} spots={league.maxTeams - teams.length} />
       <div className="grid gap-8 lg:grid-cols-2">
         <TeamList leagueId={league.id} myTeamId={team.id} isCommissioner={isCommissioner} headToHead={isHeadToHead(s)} teams={teams.map((t) => ({ id: t.id, name: t.name, logo: t.logo, catchphrase: t.catchphrase, manager: t.managerName, commissioner: t.userId === league.commissionerId }))} />
         <section aria-labelledby="rules">

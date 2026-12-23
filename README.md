@@ -7,10 +7,15 @@ Private fantasy leagues for NASCAR's Cup, O'Reilly and Truck series, with live s
 - **Season draft**: each driver belongs to one team all year. Draft once, then set a lineup every week. Free agents are optional.
 - **Weekly starts**: pick anyone each week, but each driver can only start a limited number of times (10 by default).
 - **Weekly draft**: rosters reset, and everyone drafts again before each race.
+- **36 for 36**: pick one driver for each race, and never the same one twice. The highest season total wins.
 
-**Winning the league**: any format can be played for total points, or head to head. Head to head pairs teams for each race; the higher score gets the win, and standings go by record, then total points.
+**Winning the league**: the first three formats can be played three ways.
 
-**Playoffs** (optional): the top teams go through when NASCAR's postseason starts, carrying bonus points for where they finished. From there it's total points, and the lowest team goes home every three races until three are left. The championship goes to whoever does best in the last race, or whoever has the most playoff points.
+- **Total points**: every score adds up all season.
+- **Head to head**: teams are paired for each race. The higher score gets the win, and standings go by record, then total points.
+- **Chopped** (a guillotine league): the lowest score goes home until one team is left. The commissioner sets how many races pass between chops and how many teams go each time. In a season draft, a chopped team's drivers become free agents.
+
+**Playoffs** (optional, not for chopped leagues or 36 for 36): the top teams go through when NASCAR's postseason starts, carrying bonus points for where they finished. From there it's total points, and the lowest team goes home every three races until three are left. The championship goes to whoever does best in the last race, or whoever has the most playoff points.
 
 **Full-time drivers** (optional, weekly starts): each team names a few drivers who can start every race. A pick locks when its first race starts, and after that only the commissioner can replace the driver, for an injury or a disqualification.
 
@@ -79,6 +84,7 @@ Tests that play whole leagues need a throwaway database, which they **erase**: `
 - **Vegas odds** are pasted in by the commissioner on the Lineup tab (weekly starts leagues), because no free, licensed feed covers NASCAR. `src/lib/game/odds.ts` reads the pasted list; an automatic source would only need to write to `race_odds`.
 - **Upcoming lineups are secret.** Pages and the API only ever return your own until the race starts, even in leagues that lock at qualifying, and the database stores them encrypted (`src/lib/lineup-seal.ts`) until then. If a race is postponed after its lineups were shown, they stay locked.
 - **Matchups** are a round robin worked out from who's in the league (`src/lib/game/matchups.ts`), and saved per race when lineups lock so late arrivals can't change past results. With an odd number of teams, the one left over faces the average score of the others.
+- **Chops** follow from the results (`src/lib/game/chopped.ts`) for a day after the race, or until the next one starts. Then they're written to the league for good, so a later penalty can't bring a team back.
 - **Refreshing**: there's no always-on worker. Page views refresh stale data in the background, open race pages poll every 12 seconds, and a daily job covers quiet days.
 - **Garage lock**: every swap asks NASCAR for the current lap first. If the feed can't confirm that stage 3 hasn't started, the swap is refused.
 - **Scores** are worked out from stored results each time, so later penalties and corrections carry through on their own.

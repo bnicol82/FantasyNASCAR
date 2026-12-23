@@ -1,14 +1,16 @@
 import { and, asc, desc, eq, gt, inArray, lt, sql } from "drizzle-orm";
 import { cache } from "react";
 import { db, draftPicks, drafts, drivers, garageSwaps, leagueRaces, leagues, lineups, openDriverIds, races, rosterDrivers, teams, type Conn, type Tx } from "@/lib/db";
+import type { Chop } from "@/lib/game/chopped";
 import { defaultLineup, lateChanges, swapGarage, validateLineup, type Lineup, type LineupContext } from "@/lib/game/lineup";
 import { fullTimeAt } from "@/lib/game/full-time";
 import { splitSeason } from "@/lib/game/playoffs";
 import { GARAGE_MESSAGES, garageWindow, lineupPhase } from "@/lib/game/race-window";
-import { isHeadToHead, lateRules, rosterSize } from "@/lib/game/settings";
+import { isHeadToHead, isOpenPool, lateRules, rosterSize } from "@/lib/game/settings";
 import { isSealed, openIds } from "@/lib/lineup-seal";
 import { refreshLive } from "@/lib/nascar/sync";
-import { draftPool, getCurrentDraft, overdueWeeklyDrafts, tickDraft } from "./drafts";
+import { refuseChopped, settleChops } from "./chops";
+import { draftPool, getCurrentDraft, overdueWeeklyDrafts, tickDraft, type Draft } from "./drafts";
 import { GameError, type League } from "./leagues";
 import { teamStints } from "./full-time";
 import { planRound } from "./matchups";
@@ -22,7 +24,7 @@ const nameLookup = async (ids: number[]) => {
 
 /** Drivers a team may put in a lineup for a race, best first. */
 export async function ownedDrivers(league: League, teamId: string, raceId: number): Promise<number[]> {
-  if (league.format === "weekly_starts") return draftPool(league, raceId);
+  if (isOpenPool(league.format)) return draftPool(league, raceId);
   if (league.format === "weekly_draft") {
     const rows = await db
       .select({ id: draftPicks.driverId })
@@ -85,6 +87,7 @@ async function missedLineup(league: League, teamId: string, race: Race, owned: n
 }
 
 export async function saveLineup(league: League, teamId: string, raceId: number, lineup: Lineup) {
+  await refuseChopped(league, teamId);
   const owned = await ownedDrivers(league, teamId, raceId);
   const eligible = new Set(owned);
   const nameOf = await nameLookup([...lineup.starters, ...lineup.garage]);
@@ -147,17 +150,23 @@ export async function swapDuringRace(league: League, teamId: string, raceId: num
 
 /** Finish due drafts, fill in missed lineups and settle matchups. Runs before a league is shown or changed; cheap when there's nothing to do. */
 export const settleLeague = cache(async (league: League) => {
-  const current = await getCurrentDraft(league);
-  for (const draft of [...(await overdueWeeklyDrafts(league.id)), ...(current ? [current] : [])]) {
-    try {
-      await tickDraft(league, draft);
-    } catch (e) {
-      // A draft that can't run (no entry list yet, say) shouldn't take the whole league down with it.
-      if (!(e instanceof GameError)) throw e;
-      console.warn(`[draft] ${draft.id}: ${e.message}`);
+  const tick = async (drafts: Draft[]) => {
+    for (const draft of drafts) {
+      try {
+        await tickDraft(league, draft);
+      } catch (e) {
+        // A draft that can't run (no entry list yet, say) shouldn't take the whole league down with it.
+        if (!(e instanceof GameError)) throw e;
+        console.warn(`[draft] ${draft.id}: ${e.message}`);
+      }
     }
-  }
+  };
+  const seasonDraft = league.format === "season_draft" ? await getCurrentDraft(league) : null;
+  await tick([...(await overdueWeeklyDrafts(league.id)), ...(seasonDraft ? [seasonDraft] : [])]);
   await closeLineups(league);
+  // Who gets to draft next can depend on how the last race turned out.
+  const weeklyDraft = league.format === "weekly_draft" ? await getCurrentDraft(league) : null;
+  if (weeklyDraft) await tick([weeklyDraft]);
 });
 
 async function closeLineups(league: League) {
@@ -168,7 +177,12 @@ async function closeLineups(league: League) {
   // The playoffs are played for total points, so nobody is matched up in them.
   const versus = new Set(isHeadToHead(league.settings) ? splitSeason(league.settings, season).regular.map((r) => r.id) : []);
   const closed = new Set((await db.select({ id: leagueRaces.raceId }).from(leagueRaces).where(eq(leagueRaces.leagueId, league.id))).map((r) => r.id));
-  for (const race of started) if (!closed.has(race.id)) await closeRace(league, race, versus.has(race.id));
+  for (const race of started) {
+    if (closed.has(race.id)) continue;
+    await settleChops(league);
+    await closeRace(league, race, versus.has(race.id));
+  }
+  await settleChops(league);
 }
 
 async function closeRace(league: League, race: Race, versus: boolean) {
@@ -178,8 +192,10 @@ async function closeRace(league: League, race: Race, versus: boolean) {
   await db.transaction(async (tx) => {
     const claimed = await tx.insert(leagueRaces).values({ leagueId: league.id, raceId: race.id, matchups }).onConflictDoNothing().returning();
     if (!claimed.length) return;
+    const [{ chops }] = (await tx.select({ chops: leagues.chops }).from(leagues).where(eq(leagues.id, league.id))) as [{ chops: Chop[] }];
+    const chopped = new Set(chops.flatMap((c) => c.teams));
     for (const team of members) {
-      if (team.createdAt > race.scheduledAt) continue;
+      if (team.createdAt > race.scheduledAt || chopped.has(team.id)) continue;
       const set = await tx.select({ id: lineups.raceId }).from(lineups).where(and(eq(lineups.teamId, team.id), eq(lineups.raceId, race.id)));
       if (set.length) continue;
       const lineup = await missedLineup(league, team.id, race, owned.get(team.id)!, tx);
@@ -231,6 +247,7 @@ export const getRosters = cache(async (leagueId: string) => db.select().from(ros
 
 export async function addDrop(league: League, teamId: string, addId: number | null, dropId: number | null) {
   if (league.format !== "season_draft" || !league.settings.freeAgents) throw new GameError("This league doesn't allow free agent moves.");
+  await refuseChopped(league, teamId);
   // Fill lineups for races already underway first, so a drop can't reach back and change them.
   await settleLeague(league);
   const draft = await getCurrentDraft(league);

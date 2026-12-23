@@ -81,6 +81,20 @@ for (const race of [...past, next]) {
 }
 
 await build("Thursday Night Draft", "weekly_draft", "nascar", false);
+
+const chop = await build("Last Team Rolling", "weekly_starts", "nascar", true, { standings: "chopped", chopped: { every: 2, out: 1 } });
+const once = await build("Thirty-Six Pack", "one_and_done", "nascar", true, {});
+for (const { teams: entered, starters } of [{ ...chop, starters: 5 }, { ...once, starters: 1 }]) {
+  await dress(entered);
+  const orders = entered.map(() => shuffle(pool.slice(0, 30)));
+  for (const [week, race] of past.entries()) {
+    for (const [i, t] of entered.entries()) {
+      const mine = starters === 1 ? [orders[i]![week]!] : shuffle(pool.slice(0, 24)).slice(0, 6);
+      await db.insert(lineups).values({ teamId: t.id, raceId: race.id, starters: mine.slice(0, starters), garage: mine.slice(starters) });
+    }
+  }
+}
+
 const [first] = await db.select().from(races).where(eq(races.id, next.id));
 console.log(`Demo ready. Sign in as demo@example.com with password "${PASSWORD}". Next race: ${first!.name}.`);
 process.exit(0);

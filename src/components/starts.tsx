@@ -3,6 +3,8 @@ export function StartsMeter({ row, cap, bar = true }: { row: { count: number; le
   const count = row?.count ?? 0;
   if (row?.fullTime) return <span className="flex shrink-0 items-baseline gap-3"><strong className="display text-2xl">{count}</strong><span className="text-sm font-semibold text-go">Full-time</span></span>;
   if (cap == null) return <span className="shrink-0"><strong className="display text-2xl">{count}</strong></span>;
+  // With one start each there's nothing to count.
+  if (cap === 1) return <span className={`shrink-0 text-sm ${row ? "font-bold" : "text-muted"}`}>{row ? "Used" : "Not used"}</span>;
   // Starts made while full-time don't count, so this can be less than the number of races below it.
   const left = row?.left ?? cap;
   const out = left === 0;

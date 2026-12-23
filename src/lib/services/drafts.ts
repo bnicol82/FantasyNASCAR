@@ -4,6 +4,7 @@ import { autoPick, shuffle, teamOnClock, totalPicks, weeklyOrder } from "@/lib/g
 import { defaultLineup } from "@/lib/game/lineup";
 import { locksAt } from "@/lib/game/race-window";
 import { lateRules, rosterSize } from "@/lib/game/settings";
+import { getChopped } from "./chops";
 import { GameError, type League } from "./leagues";
 import { getDriverPool, getPointsRaces, type Race } from "./races";
 import { getLeagueScores } from "./scores";
@@ -29,7 +30,7 @@ export async function getCurrentDraft(league: League): Promise<Draft | null> {
   if (league.format !== "weekly_draft") return null;
   const now = new Date();
   const next = (await getPointsRaces(league.seriesId, league.season)).find((r) => r.week! >= league.startWeek && r.status === "scheduled" && r.scheduledAt > now);
-  if (!next) return null;
+  if (!next || (await getChopped(league))?.champion) return null;
   return ensureWeeklyDraft(league, next);
 }
 
@@ -57,13 +58,20 @@ async function ensureWeeklyDraft(league: League, race: Pick<Race, "id" | "schedu
   return draft!;
 }
 
-type Context = { league: League; pool: number[]; order: string[] };
+type Context = {
+  league: League; pool: number[]; order: string[];
+  /** Everyone in the league, drafting or not. */
+  members: number;
+};
 
 async function buildContext(league: League, draft: Draft): Promise<Context> {
-  const [pool, members] = await Promise.all([
+  const [pool, everyone, chopped] = await Promise.all([
     draftPool(league, draft.raceId),
     db.select({ id: teams.id }).from(teams).where(eq(teams.leagueId, league.id)).orderBy(asc(teams.createdAt), asc(teams.id)),
+    getChopped(league),
   ]);
+  const gone = new Set(chopped?.teams.filter((t) => t.state === "out").map((t) => t.teamId));
+  const members = everyone.filter((m) => !gone.has(m.id));
   let order = draft.order;
   if (draft.status === "scheduled") {
     const teamIds = members.map((m) => m.id);
@@ -74,12 +82,12 @@ async function buildContext(league: League, draft: Draft): Promise<Context> {
         const { standings, races: scored } = await getLeagueScores(league.id);
         const earlier = await db.select({ id: drafts.id }).from(drafts).where(and(eq(drafts.leagueId, league.id), eq(drafts.status, "complete")));
         order = weeklyOrder(league.settings.draft.order, {
-          teamsByJoinDate: teamIds, standingsBestFirst: standings.map((s) => s.teamId), anyScored: scored.some((r) => r.status === "final"), draftNumber: earlier.length,
+          teamsByJoinDate: teamIds, standingsBestFirst: standings.map((s) => s.teamId).filter((id) => teamIds.includes(id)), anyScored: scored.some((r) => r.status === "final"), draftNumber: earlier.length,
         });
       }
     }
   }
-  return { league, pool, order };
+  return { league, pool, order, members: everyone.length };
 }
 
 const lockDraft = async (tx: Tx, id: string) => (await tx.select().from(drafts).where(eq(drafts.id, id)).for("update"))[0]!;
@@ -88,7 +96,7 @@ async function start(tx: Tx, draft: Draft, ctx: Context, at: Date): Promise<Draf
   // Joining takes the same lock, so nobody can slip in between working out the order and starting.
   await tx.select({ id: leagues.id }).from(leagues).where(eq(leagues.id, draft.leagueId)).for("update");
   const members = await tx.select({ id: teams.id }).from(teams).where(eq(teams.leagueId, draft.leagueId));
-  if (members.length !== ctx.order.length) throw new GameError("A team just joined or left. Try starting again.");
+  if (members.length !== ctx.members) throw new GameError("A team just joined or left. Try starting again.");
   const rounds = Math.min(draft.rounds, Math.floor(ctx.pool.length / ctx.order.length));
   if (rounds < 1) throw new GameError("There aren't enough drivers for this many teams.");
   const [started] = await tx

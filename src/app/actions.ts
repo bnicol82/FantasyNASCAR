@@ -8,7 +8,7 @@ import { requireUser } from "@/lib/auth";
 import { db, draftQueues, drafts, leagues, teams } from "@/lib/db";
 import { REPLACE_REASONS, type ReplaceReason } from "@/lib/game/full-time";
 import { scoringSchema } from "@/lib/game/scoring";
-import { FORMATS, rosterSize, settingsSchema } from "@/lib/game/settings";
+import { FORMATS, fitSettings, isOpenPool, rosterSize, settingsSchema, type LeagueFormat } from "@/lib/game/settings";
 import { commissionerDraftAction, makePick } from "@/lib/services/drafts";
 import { addFullTime, dropFullTime, fitFullTimeSlots, replaceFullTime } from "@/lib/services/full-time";
 import { createLeague, GameError, joinLeague, requireMember, rulesLocked } from "@/lib/services/leagues";
@@ -54,8 +54,8 @@ const newLeague = z
     if (problem) ctx.addIssue({ code: "custom", message: problem });
   });
 
-function draftSizeProblem(format: string, maxTeams: number, roster: number) {
-  if (format === "weekly_starts" || maxTeams * roster <= 36) return null;
+function draftSizeProblem(format: LeagueFormat, maxTeams: number, roster: number) {
+  if (isOpenPool(format) || maxTeams * roster <= 36) return null;
   return `${maxTeams} teams with ${roster} drivers each needs ${maxTeams * roster} drivers, and a field has about 36. Lower the team limit or the roster size.`;
 }
 
@@ -63,7 +63,7 @@ export async function createLeagueAction(input: z.input<typeof newLeague>): Prom
   const user = await requireUser();
   return run(async () => {
     const v = newLeague.parse(input);
-    return createLeague(user.id, { ...v, draftAt: v.draftAt ? new Date(v.draftAt) : null });
+    return createLeague(user.id, { ...v, settings: fitSettings(v.format, v.settings), draftAt: v.draftAt ? new Date(v.draftAt) : null });
   });
 }
 
@@ -178,7 +178,8 @@ export async function updateRulesAction(leagueId: string, input: z.input<typeof 
   const { league, isCommissioner, teams: members } = await requireMember(uuid.parse(leagueId));
   return run(async () => {
     if (!isCommissioner) throw new GameError("Only the commissioner can change the rules.");
-    const v = rulesInput.parse(input);
+    const parsed = rulesInput.parse(input);
+    const v = { ...parsed, settings: fitSettings(league.format, parsed.settings) };
     if (v.maxTeams < members.length) throw new GameError(`You already have ${members.length} teams.`);
     const roster = rosterSize(league.format, v.settings);
     const problem = draftSizeProblem(league.format, v.maxTeams, roster);

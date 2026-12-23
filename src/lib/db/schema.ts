@@ -2,6 +2,7 @@ import {
   boolean, customType, doublePrecision, index, integer, jsonb, pgEnum, pgTable, primaryKey, text, timestamp, unique, uniqueIndex, uuid, bigint,
 } from "drizzle-orm/pg-core";
 import { sql } from "drizzle-orm";
+import type { Chop } from "@/lib/game/chopped";
 import type { ReplaceReason } from "@/lib/game/full-time";
 import type { Pairing } from "@/lib/game/matchups";
 import type { LeagueSettings } from "@/lib/game/settings";
@@ -187,7 +188,7 @@ export const syncState = pgTable("sync_state", {
 
 /* ---------- leagues ---------- */
 
-export const leagueFormat = pgEnum("league_format", ["season_draft", "weekly_starts", "weekly_draft"]);
+export const leagueFormat = pgEnum("league_format", ["season_draft", "weekly_starts", "weekly_draft", "one_and_done"]);
 
 export const leagues = pgTable("leagues", {
   id: uuid("id").primaryKey().defaultRandom(),
@@ -202,6 +203,8 @@ export const leagues = pgTable("leagues", {
   maxTeams: integer("max_teams").notNull(),
   /** First points race that counts. */
   startWeek: integer("start_week").notNull(),
+  /** Teams already knocked out of a chopped league, in order. */
+  chops: jsonb("chops").$type<Chop[]>().notNull().default([]),
   createdAt: createdAt(),
 });
 

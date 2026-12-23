@@ -2,12 +2,13 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { LiveRefresh } from "@/components/live-refresh";
 import { AVERAGE } from "@/components/matchup";
+import { ChoppedTable } from "@/components/chopped";
 import { PlayoffTable } from "@/components/playoffs";
 import { TeamBadge } from "@/components/team-badge";
 import { points, record } from "@/lib/format";
 import { outcome, sideOf } from "@/lib/game/matchups";
 import { lineupLocked } from "@/lib/game/race-window";
-import { isHeadToHead, playoffRules } from "@/lib/game/settings";
+import { chopRules, isHeadToHead, playoffRules } from "@/lib/game/settings";
 import { requireMember } from "@/lib/services/leagues";
 import { getPairings } from "@/lib/services/matchups";
 import { getPointsRaces } from "@/lib/services/races";
@@ -21,8 +22,9 @@ const COLOR = { won: "text-go", lost: "text-stop", tied: "text-muted" } as const
 export default async function StandingsPage({ params }: { params: Promise<{ id: string }> }) {
   const { league, team, teams } = await requireMember((await params).id);
   const versus = isHeadToHead(league.settings);
-  const { standings, races, byRace, matchups, playoffs, postseason, regularStandings } = await getLeagueScores(league.id);
+  const { standings, races, byRace, matchups, playoffs, postseason, regularStandings, chopped } = await getLeagueScores(league.id);
   const rules = playoffRules(league.settings);
+  const chopping = chopRules(league.settings);
   const base = `/leagues/${league.id}`;
   const byId = new Map(teams.map((t) => [t.id, t]));
   const recent = [...races].reverse();
@@ -58,7 +60,9 @@ export default async function StandingsPage({ params }: { params: Promise<{ id: 
         <PlayoffTable playoffs={playoffs} rules={rules} races={postseason} teams={teams} myTeamId={team.id} base={base} scoreOf={(raceId, id) => byRace.get(raceId)?.get(id)?.points ?? 0} />
       )}
 
-      <section aria-labelledby="season">
+      {chopped && chopping && <ChoppedTable chopped={chopped} rules={chopping} races={season} teams={teams} myTeamId={team.id} base={base} />}
+
+      {!chopped && <section aria-labelledby="season">
         <h2 id="season" className="display mb-3 text-3xl uppercase">{playoffs ? "Regular season" : "Standings"}</h2>
         <div className="panel overflow-x-auto">
           <table className="w-full">
@@ -102,7 +106,7 @@ export default async function StandingsPage({ params }: { params: Promise<{ id: 
               : `The top ${rules.teams} make the playoffs, which start with race ${postseason[0]!.week}, ${postseason[0]!.name}. ${regularStandings.length > rules.teams ? "The red line is the cutoff." : "Every team is in for now."}`}
           </p>
         )}
-      </section>
+      </section>}
 
       {schedule.length > 0 && (
         <section aria-labelledby="schedule">

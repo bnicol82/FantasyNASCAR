@@ -1,12 +1,13 @@
 import { and, inArray } from "drizzle-orm";
 import { cache } from "react";
 import { db, lineups } from "@/lib/db";
+import { runChops, type Chopped, type ChopTeam } from "@/lib/game/chopped";
 import { compareRecords, scoreMatchups, tally, type Matchup, type TeamRecord } from "@/lib/game/matchups";
 import { runPlayoffs, splitSeason, type Playoffs, type PlayoffTeam } from "@/lib/game/playoffs";
 import { lineupLocked } from "@/lib/game/race-window";
 import { roundPoints, scoreDriver, type DriverScore } from "@/lib/game/scoring";
-import { isHeadToHead, playoffRules } from "@/lib/game/settings";
-import { getLeague, getTeams } from "./leagues";
+import { chopRules, isHeadToHead, playoffRules } from "@/lib/game/settings";
+import { getLeague, getTeams, type League } from "./leagues";
 import { getPairings } from "./matchups";
 import { getPointsRaces, getRaceStats, type Race } from "./races";
 
@@ -24,6 +25,8 @@ export type StandingRow = {
   record: TeamRecord | null;
   /** Once the playoffs begin, `rank` is the place in them and the rest of the row stays as the regular season left it. */
   playoff: PlayoffTeam | "missed" | null;
+  /** Only in chopped leagues, where `rank` is the place among the teams left. */
+  chop: ChopTeam | null;
 };
 
 const EMPTY: DriverScore = { total: 0, lines: [] };
@@ -32,9 +35,11 @@ const EMPTY: DriverScore = { total: 0, lines: [] };
  * Scores every race that has locked for a league from the stored results. Nothing is cached in the database, so a
  * penalty NASCAR hands out on Tuesday shows up in the standings the next time they are opened.
  */
-export const getLeagueScores = cache(async (leagueId: string) => {
-  const league = (await getLeague(leagueId))!;
-  const teams = await getTeams(leagueId);
+export const getLeagueScores = cache(async (leagueId: string) => computeLeagueScores((await getLeague(leagueId))!));
+
+/** Unlike getLeagueScores, sees what changed earlier in the same request. */
+export async function computeLeagueScores(league: League) {
+  const teams = await getTeams(league.id);
   const all = await getPointsRaces(league.seriesId, league.season);
   // Lineups are a secret until they lock, so nothing about a later race may be read here.
   const now = new Date();
@@ -44,7 +49,7 @@ export const getLeagueScores = cache(async (leagueId: string) => {
 
   const [stats, pairings, rows] = await Promise.all([
     getRaceStats(raceIds),
-    getPairings(leagueId),
+    getPairings(league.id),
     raceIds.length && teams.length
       ? db.select().from(lineups).where(and(inArray(lineups.raceId, raceIds), inArray(lineups.teamId, teams.map((t) => t.id))))
       : Promise.resolve([] as LineupRow[]),
@@ -88,8 +93,19 @@ export const getLeagueScores = cache(async (leagueId: string) => {
         points: (raceId, teamId) => byRace.get(raceId)?.get(teamId)?.points ?? 0,
       })
     : null;
-  return { races, byRace, matchups, regular, postseason, regularStandings, playoffs, standings: playoffs ? playoffOrder(regularStandings, playoffs) : regularStandings };
-});
+  const chopping = chopRules(league.settings);
+  const chopped = chopping
+    ? runChops({ rules: chopping, teamIds: ids, races: season, points: (raceId, teamId) => byRace.get(raceId)?.get(teamId)?.points ?? 0, settled: league.chops, now })
+    : null;
+  const standings = chopped ? choppedOrder(regularStandings, chopped) : playoffs ? playoffOrder(regularStandings, playoffs) : regularStandings;
+  return { races, byRace, matchups, regular, postseason, regularStandings, playoffs, chopped, standings };
+}
+
+/** Teams still in first, then the chopped. */
+function choppedOrder(season: StandingRow[], chopped: Chopped): StandingRow[] {
+  const rows = new Map(season.map((s) => [s.teamId, s]));
+  return chopped.teams.map((t) => ({ ...rows.get(t.teamId)!, rank: t.rank, points: t.total, chop: t }));
+}
 
 /** Playoff teams first, in playoff order, then everyone who missed out. */
 function playoffOrder(season: StandingRow[], playoffs: Playoffs): StandingRow[] {
@@ -106,7 +122,7 @@ export function rankTeams(
   byRace: Map<number, Map<string, Pick<TeamRaceScore, "points">>>,
   records: Map<string, TeamRecord> | null = null,
 ): StandingRow[] {
-  const rows = teamIds.map((teamId) => ({ teamId, points: 0, wins: 0, best: 0, lastWeek: null as number | null, record: records?.get(teamId) ?? null, playoff: null }));
+  const rows = teamIds.map((teamId) => ({ teamId, points: 0, wins: 0, best: 0, lastWeek: null as number | null, record: records?.get(teamId) ?? null, playoff: null, chop: null }));
   for (const race of races) {
     const scored = byRace.get(race.id);
     if (!scored?.size) continue;

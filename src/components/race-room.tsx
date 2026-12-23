@@ -84,6 +84,7 @@ export function RaceGarage({ leagueId, initial, teams, myTeamId, usesGarage, pic
   const swap = useAction();
   const byId = new Map(view.field.map((d) => [d.driverId, d]));
   const mine = view.myLineup;
+  const me = view.teams.find((t) => t.teamId === myTeamId);
   const open = view.garage.state === "open";
   const live = view.race.status === "live";
 
@@ -121,8 +122,8 @@ export function RaceGarage({ leagueId, initial, teams, myTeamId, usesGarage, pic
       <div className="mx-auto max-w-6xl px-4 py-6">
         {!mine ? (
           <div className="panel p-6">
-            <h2 className="display text-3xl uppercase">No lineup for this race</h2>
-            <p className="mt-2 text-muted">You didn&apos;t have a lineup in when this race locked, so it scores zero.</p>
+            <h2 className="display text-3xl uppercase">{me && !me.counts ? "Your season is over" : "No lineup for this race"}</h2>
+            <p className="mt-2 text-muted">{me && !me.counts ? `${me.note}. You can still follow along on the Scores tab.` : "You didn't have a lineup in when this race locked, so it scores zero."}</p>
           </div>
         ) : (
           <>
@@ -186,7 +187,7 @@ export function Scoreboard({ leagueId, initial, teams, myTeamId, usesGarage, pic
           <TeamBadge team={team} />
           <span className="min-w-0 flex-1">
             <span className="block truncate font-bold">{team.name}</span>
-            <span className="block truncate text-sm text-muted">{team.manager}, {t.note}</span>
+            <span className="block truncate text-sm text-muted">{team.manager}, <span className={t.risk ? "font-semibold text-stop" : ""}>{t.note}</span></span>
           </span>
           <span className="display text-3xl">{points(t.points)}</span>
           <ChevronDown className={`size-5 shrink-0 text-muted ${shown ? "rotate-180" : ""}`} aria-hidden />
@@ -255,10 +256,11 @@ export function Scoreboard({ leagueId, initial, teams, myTeamId, usesGarage, pic
       <div className="mx-auto grid max-w-6xl grid-cols-1 gap-6 px-4 py-6 lg:grid-cols-[minmax(0,1.1fr)_minmax(0,1fr)]">
         <section aria-labelledby="teams">
           <h2 id="teams" className="display mb-3 text-3xl uppercase">{others.length ? (mine ? "Other matchups" : "Matchups") : view.race.status === "live" ? "Live scores" : "Team scores"}</h2>
+          {view.chop && <p className="mb-3 text-muted">{view.chop}</p>}
           {others.length > 0 && <ul className="space-y-3">{others.map((m) => <li key={m.a}>{matchup(m, false)}</li>)}</ul>}
           {view.matchups.length > 0 && unpaired.length > 0 && <h3 className="mt-6 mb-2 font-bold">Not matched up for this race</h3>}
           {list(counting, !view.matchups.length)}
-          {out.length > 0 && <h3 className="mt-6 mb-2 font-bold">Out of the playoffs</h3>}
+          {out.length > 0 && <h3 className="mt-6 mb-2 font-bold">{view.outLabel}</h3>}
           {list(out, false)}
           {!others.length && !unpaired.length && <p className="text-muted">Yours is the only matchup in this league.</p>}
         </section>

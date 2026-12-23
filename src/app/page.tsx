@@ -6,7 +6,7 @@ import { getUser } from "@/lib/auth";
 import { TeamBadge } from "@/components/team-badge";
 import { ordinal, plural, points, record } from "@/lib/format";
 import { lineupLocked, lineupPhase } from "@/lib/game/race-window";
-import { FORMAT_INFO, FORMATS, isHeadToHead, lateRules } from "@/lib/game/settings";
+import { describeLeague, FORMAT_INFO, FORMATS, lateRules } from "@/lib/game/settings";
 import { seriesShort } from "@/lib/nascar/series";
 import { db } from "@/lib/db";
 import { getCurrentDraft } from "@/lib/services/drafts";
@@ -43,14 +43,14 @@ export default async function HomePage() {
                   <div className="min-w-0">
                     <p className="mb-2 flex items-center gap-2 font-semibold"><TeamBadge team={c.team} size="sm" /><span className="truncate">{c.team.name}</span></p>
                     <h2 className="display truncate text-3xl uppercase">{c.league.name}</h2>
-                    <p className="text-muted">{FORMAT_INFO[c.league.format].name}{isHeadToHead(c.league.settings) && ", head to head"}, {seriesShort(c.league.seriesId)} {c.league.season}</p>
+                    <p className="text-muted">{describeLeague(c.league.format, c.league.settings)}, {seriesShort(c.league.seriesId)} {c.league.season}</p>
                   </div>
                   <div className="text-right">
                     <p className="display text-4xl">{c.scored ? ordinal(c.rank) : "–"}</p>
                     <p className="text-sm text-muted">of {plural(c.teamCount, "team")}</p>
                     {c.scored && c.record && <p className="font-bold">{record(c.record)}</p>}
                   </div>
-                  <p className={`col-span-2 border-t border-line pt-3 ${c.urgent ? "font-bold text-caution" : "text-muted"}`}>{c.status}{c.scored && !c.urgent && `. ${c.playoffs ?? `${points(c.points)} points so far`}`}</p>
+                  <p className={`col-span-2 border-t border-line pt-3 ${c.urgent ? "font-bold text-caution" : "text-muted"}`}>{c.status}{c.scored && !c.urgent && `. ${c.note ?? `${points(c.points)} points so far`}`}</p>
                 </Link>
               </li>
             ))}
@@ -67,9 +67,11 @@ async function leagueStatus({ league, team }: Awaited<ReturnType<typeof getMyLea
   const base = `/leagues/${league.id}`;
   const { standings } = await getLeagueScores(league.id);
   const me = standings.find((s) => s.teamId === team.id);
-  const common = { rank: me?.rank ?? 1, points: me?.points ?? 0, record: me?.record ?? null, playoffs: me?.playoff ? standingNote(me) : null, scored: (me?.points ?? 0) > 0 || (standings[0]?.points ?? 0) > 0, urgent: false, href: base };
+  const common = { rank: me?.rank ?? 1, points: me?.points ?? 0, record: me?.record ?? null, note: me?.playoff || me?.chop ? standingNote(me) : null, scored: (me?.points ?? 0) > 0 || (standings[0]?.points ?? 0) > 0, urgent: false, href: base };
   const race = focusRace((await getPointsRaces(league.seriesId, league.season)).filter((r) => r.week! >= league.startWeek));
   if (!race) return { ...common, href: `${base}/standings`, status: "Season complete" };
+
+  if (standings.some((s) => s.chop?.state === "champion")) return { ...common, href: `${base}/standings`, status: "This league has a winner" };
 
   const draft = await getCurrentDraft(league);
   if (draft?.status === "live" || draft?.status === "paused") return { ...common, href: `${base}/draft`, urgent: true, status: "Your draft is live now" };
@@ -77,6 +79,7 @@ async function leagueStatus({ league, team }: Awaited<ReturnType<typeof getMyLea
     return { ...common, href: `${base}/draft`, status: draft.scheduledAt ? <>Drafts <LocalTime at={draft.scheduledAt.toISOString()} /></> : "Waiting to draft" };
   }
   // Nothing left for these teams to do, so don't nag them about a lineup.
+  if (me?.chop?.state === "out") return { ...common, href: `${base}/standings`, status: `Next race: ${race.name}` };
   if (race.isPlayoff && me?.playoff && (me.playoff === "missed" || me.playoff.state === "out")) return { ...common, status: `Next race: ${race.name}` };
   if (lineupLocked(race, new Date())) return { ...common, urgent: race.status === "live", status: race.status === "live" ? `Live now: ${race.name}` : `${race.name} is about to start` };
   if (league.format === "weekly_draft" && draft?.status === "scheduled" && draft.raceId === race.id) {
@@ -107,9 +110,9 @@ function Landing({ banner }: { banner: React.ReactNode }) {
       </section>
       {banner && <div className="border-t border-pit-line">{banner}</div>}
       <section className="mx-auto max-w-6xl px-4 py-12" aria-labelledby="formats">
-        <h2 id="formats" className="display text-5xl uppercase">Three ways to play</h2>
-        <p className="mt-3 max-w-xl text-lg text-muted">Play any of them for total points, or head to head against a new opponent each race.</p>
-        <div className="mt-6 grid gap-8 md:grid-cols-3">
+        <h2 id="formats" className="display text-5xl uppercase">Four ways to play</h2>
+        <p className="mt-3 max-w-xl text-lg text-muted">Play the first three for total points, head to head against a new opponent each race, or chopped, where the lowest score goes home until one team is left.</p>
+        <div className="mt-6 grid gap-8 sm:grid-cols-2 lg:grid-cols-4">
           {FORMATS.map((f) => (
             <div key={f} className="border-t-4 border-ink pt-4">
               <h3 className="display text-3xl uppercase">{FORMAT_INFO[f].name}</h3>

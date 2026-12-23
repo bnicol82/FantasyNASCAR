@@ -16,7 +16,7 @@ export function NewLeagueForm({ seasons, userName }: { seasons: { seriesId: numb
   const router = useRouter();
   const { pending, error, run } = useAction();
   const [format, setFormat] = useState<LeagueFormat>("season_draft");
-  const [rules, setRules] = useState<Record<LeagueFormat, Rules>>({ season_draft: defaults("season_draft"), weekly_starts: defaults("weekly_starts"), weekly_draft: defaults("weekly_draft") });
+  const [rules, setRules] = useState<Record<LeagueFormat, Rules>>({ season_draft: defaults("season_draft"), weekly_starts: defaults("weekly_starts"), weekly_draft: defaults("weekly_draft"), one_and_done: defaults("one_and_done") });
   const [name, setName] = useState("");
   const [teamName, setTeamName] = useState("");
   const [seasonIndex, setSeasonIndex] = useState(0);
@@ -25,9 +25,10 @@ export function NewLeagueForm({ seasons, userName }: { seasons: { seriesId: numb
   // How the league is won doesn't depend on the format, so those choices survive looking at another one.
   const change = (next: Rules) =>
     setRules((all) => {
-      const { standings, playoffs } = next.settings;
-      const keep = (f: LeagueFormat) => (f === format ? next : { ...all[f], settings: { ...all[f].settings, standings, playoffs } });
-      return { season_draft: keep("season_draft"), weekly_starts: keep("weekly_starts"), weekly_draft: keep("weekly_draft") };
+      if (format === "one_and_done") return { ...all, one_and_done: next };
+      const { standings, playoffs, chopped } = next.settings;
+      const keep = (f: LeagueFormat) => (f === format ? next : { ...all[f], settings: { ...all[f].settings, standings, playoffs, chopped } });
+      return { season_draft: keep("season_draft"), weekly_starts: keep("weekly_starts"), weekly_draft: keep("weekly_draft"), one_and_done: all.one_and_done };
     });
 
   const submit = () =>
@@ -40,7 +41,7 @@ export function NewLeagueForm({ seasons, userName }: { seasons: { seriesId: numb
     <form className="space-y-8" onSubmit={(e) => { e.preventDefault(); submit(); }}>
       <fieldset>
         <legend className="display mb-3 text-3xl uppercase">Pick a format</legend>
-        <div className="grid gap-3 md:grid-cols-3">
+        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
           {FORMATS.map((f) => (
             <label key={f} className={`panel flex flex-col p-4 has-focus-visible:outline-2 ${format === f ? "border-action bg-you" : ""}`}>
               <input type="radio" name="format" className="sr-only" checked={format === f} onChange={() => setFormat(f)} />

@@ -51,7 +51,7 @@ export default async function StartsPage({ params, searchParams }: Props) {
         )}
       </div>
       <p className="mt-1 max-w-2xl text-muted">
-        {starts.cap ? `Each team can start a driver ${plural(starts.cap, "time")}${starts.period ? ", and the count starts over for the postseason" : ""}. ` : "How often each team has started each driver. "}
+        {starts.cap ? `Each team can start a driver ${starts.cap === 1 ? "once" : plural(starts.cap, "time")}${starts.period ? ", and the count starts over for the postseason" : ""}. ` : "How often each team has started each driver. "}
         {fullTimeSlots(league.settings) > 0 && "Full-time drivers can start every race. "}Upcoming lineups stay hidden until they lock.
       </p>
       <nav aria-label="Team" className="mt-4 flex gap-1 overflow-x-auto pb-1 sm:flex-wrap">
@@ -101,7 +101,7 @@ function AllTeams({ leagueId, teams, myTeamId, starts, info, rank, link }: {
                   const out = row?.left === 0;
                   return (
                     <td key={t.id} className={`td text-center ${t.id === myTeamId ? "bg-you" : ""}`}>
-                      {row ? <><span className={`display block text-2xl ${out ? "text-stop" : ""}`}>{row.count}</span>{row.fullTime ? <span className="block text-xs font-semibold whitespace-nowrap text-go">Full-time</span> : row.left != null && <span className={`block text-xs whitespace-nowrap ${out ? "font-bold text-stop" : "text-muted"}`}>{out ? "None left" : `${row.left} left`}</span>}</> : <span className="text-muted" aria-label="No starts">–</span>}
+                      {row && starts.cap === 1 && !row.fullTime ? <span className="font-bold">Used</span> : row ? <><span className={`display block text-2xl ${out ? "text-stop" : ""}`}>{row.count}</span>{row.fullTime ? <span className="block text-xs font-semibold whitespace-nowrap text-go">Full-time</span> : row.left != null && <span className={`block text-xs whitespace-nowrap ${out ? "font-bold text-stop" : "text-muted"}`}>{out ? "None left" : `${row.left} left`}</span>}</> : <span className="text-muted" aria-label="No starts">–</span>}
                     </td>
                   );
                 })}
@@ -110,7 +110,7 @@ function AllTeams({ leagueId, teams, myTeamId, starts, info, rank, link }: {
           </tbody>
         </table>
       </div>
-      <p className="mt-2 text-sm text-muted">A dash means that team hasn&apos;t started the driver{starts.cap ? `, so all ${starts.cap} starts are left` : ""}.</p>
+      <p className="mt-2 text-sm text-muted">A dash means that team hasn&apos;t started the driver{starts.cap === 1 ? ", so they can still use them" : starts.cap ? `, so all ${starts.cap} starts are left` : ""}.</p>
     </>
   );
 }

@@ -5,11 +5,12 @@ import { LineupEditor, type LineupDriver } from "@/components/lineup-editor";
 import { AVERAGE_NOTE, MatchupStrip } from "@/components/matchup";
 import { RaceBanner } from "@/components/race-banner";
 import { RaceGarage } from "@/components/race-room";
+import { LocalTime } from "@/components/time";
 import { WeekPicker } from "@/components/week-picker";
 import { db } from "@/lib/db";
 import { lineupLocked, lineupPhase } from "@/lib/game/race-window";
 import { startsLeft } from "@/lib/game/lineup";
-import { garageSlots, lateRules } from "@/lib/game/settings";
+import { garageSlots, isOpenPool, lateRules } from "@/lib/game/settings";
 import { getCurrentDraft } from "@/lib/services/drafts";
 import { getFullTime } from "@/lib/services/full-time";
 import { requireMember, type League, type Team } from "@/lib/services/leagues";
@@ -41,6 +42,29 @@ export default async function LineupPage({ params, searchParams }: { params: Pro
   const slots = garageSlots(league.settings);
   if (lineupLocked(race, new Date())) {
     return <RaceGarage key={race.id} leagueId={league.id} initial={await getRaceView(league, race, team.id)} teams={teamNames(teams)} myTeamId={team.id} usesGarage={slots > 0} picker={picker} />;
+  }
+
+  // Their season is over, so there's no lineup to set.
+  const { standings: table, chopped } = await getLeagueScores(league.id);
+  const mine = table.find((s) => s.teamId === team.id)!.chop;
+  if (mine && (mine.state === "out" || chopped!.champion)) {
+    return (
+      <>
+        <RaceBanner race={toBanner(race)} garage={slots > 0} started={false}>{picker}</RaceBanner>
+        <div className="mx-auto max-w-6xl px-4 py-6">
+          <div className="panel p-6">
+            <h2 className="display text-3xl uppercase">{mine.state === "champion" ? "You won the league" : mine.state === "alive" ? "The season is over" : mine.official ? "Your team was chopped" : "You had the lowest score"}</h2>
+            <p className="mt-2 text-muted">
+              {mine.state === "champion" ? "Every other team has been chopped. There's nothing left to set."
+                : mine.state === "alive" ? "This league has a winner."
+                : mine.official ? `Race ${mine.outAfter} was your last. You can still follow the teams that are left.`
+                : <>Your team is out after race {mine.outAfter}, unless NASCAR changes the results. It becomes official <LocalTime at={chopped!.pendingUntil!.toISOString()} />.</>}
+            </p>
+            <Link href={`${base}/standings`} className="btn btn-quiet mt-4">See standings</Link>
+          </div>
+        </div>
+      </>
+    );
   }
 
   const [saved, owned, usage, pool, entries, odds, fullTime, { standings }] = await Promise.all([
@@ -93,7 +117,7 @@ export default async function LineupPage({ params, searchParams }: { params: Pro
         initial={{ starters: shown?.starters ?? [], garage: shown?.garage ?? [] }}
         late={late}
         auto={saved?.auto ?? false}
-        ownedOnly={league.format !== "weekly_starts"}
+        ownedOnly={!isOpenPool(league.format)}
         oddsAt={odds?.updatedAt.toISOString() ?? null}
         canEditOdds={isCommissioner}
         oldStats={pool.statsSeason < league.season ? pool.statsSeason : null}

@@ -47,7 +47,7 @@ describe.skipIf(!url)("leagues, end to end", () => {
   }, 30_000);
   afterAll(() => sim.close());
 
-  const league = async (format: "season_draft" | "weekly_starts" | "weekly_draft", tweak: (s: import("@/lib/game/settings").LeagueSettings) => void = () => {}, members = users) => {
+  const league = async (format: import("@/lib/game/settings").LeagueFormat, tweak: (s: import("@/lib/game/settings").LeagueSettings) => void = () => {}, members = users) => {
     const settings = structuredClone(m.DEFAULT_SETTINGS[format]);
     tweak(settings);
     const id = await m.createLeague(members[0]!, {
@@ -430,6 +430,112 @@ describe.skipIf(!url)("leagues, end to end", () => {
     const [waiting] = await m.db.update(m.drafts).set({ scheduledAt: null }).where(eq(m.drafts.id, draft.id)).returning();
     expect((await m.tickDraft(l, waiting!, new Date(race.qualifyingAt!.getTime() - 1))).status).toBe("scheduled");
     expect((await m.tickDraft(l, waiting!, race.qualifyingAt!)).status).toBe("complete");
+  });
+
+  /** Starts a league at an earlier race, as if its teams had been there all along. */
+  const backdate = async (id: string, startWeek: number) => {
+    await m.db.update(m.leagues).set({ startWeek }).where(eq(m.leagues.id, id));
+    await m.db.update(m.teams).set({ createdAt: new Date(Date.UTC(season - 1, 0, 1)) }).where(eq(m.teams.leagueId, id));
+    return (await m.getLeague(id))!;
+  };
+
+  it("chops the lowest team, frees its drivers and ends its season", async () => {
+    const made = await league("season_draft", (s) => { s.standings = "chopped"; s.starters = 1; s.bench = 1; });
+    await m.startDraft(made.l, (await m.getCurrentDraft(made.l))!);
+    await m.tickDraft(made.l, (await m.getCurrentDraft(made.l))!, new Date(Date.now() + 86_400_000));
+    const l = await backdate(made.l.id, 2);
+    const all = await m.getPointsRaces(1, season);
+    const [second, third] = [all[1]!, all[2]!];
+    const fifth = all.findLast((r) => r.status === "scheduled" && !r.lineupsSeen)!;
+    const rosters = await m.getRosters(l.id);
+    const stats = (await m.getRaceStats([second.id])).get(second.id)!;
+    const worth = (id: number) => (stats.has(id) ? m.scoreDriver(stats.get(id)!, l.scoring).total : 0);
+    // Everyone runs their first driver, so the lowest of those is the one to go.
+    const picks = made.teams.map((t) => ({ id: t.id, driver: rosters.find((r) => r.teamId === t.id)!.driverId }));
+    for (const p of picks) for (const race of [second, third, fifth]) await m.db.insert(m.lineups).values({ teamId: p.id, raceId: race.id, starters: [p.driver], garage: [] });
+    const order = [...picks].sort((a, b) => worth(b.driver) - worth(a.driver));
+    const [gone, safe] = [order.at(-1)!, order[0]!];
+    expect(worth(gone.driver)).toBeLessThan(worth(order[1]!.driver));
+
+    // Straight after the race it isn't official yet, so nothing is given away.
+    await m.db.update(m.races).set({ scheduledAt: new Date(Date.now() - 5 * 3600_000) }).where(eq(m.races.id, second.id));
+    await m.db.update(m.races).set({ status: "scheduled", scheduledAt: new Date(Date.now() + 86_400_000 * 2) }).where(eq(m.races.id, third.id));
+    await m.settleLeague(l);
+    const chopped = async () => (await m.computeLeagueScores((await m.getLeague(l.id))!)).chopped!;
+    expect(await chopped()).toMatchObject({ pendingUntil: new Date((await raceRow(second.id)).scheduledAt.getTime() + 86_400_000), due: [], next: { raceId: third.id } });
+    expect((await chopped()).teams.at(-1)).toMatchObject({ teamId: gone.id, state: "out", official: false });
+    expect((await m.getLeague(l.id))!.chops).toEqual([]);
+    await expect(m.saveLineup(l, gone.id, fifth.id, { starters: [gone.driver], garage: [] })).rejects.toThrow(/been chopped/);
+    await expect(m.addDrop(l, safe.id, gone.driver, safe.driver)).rejects.toThrow(/already has/);
+    // Rivals carry on as normal, and nobody new gets in.
+    await m.saveLineup(l, safe.id, fifth.id, { starters: [safe.driver], garage: [] });
+    await m.db.update(m.leagues).set({ maxTeams: 9, format: "weekly_starts" }).where(eq(m.leagues.id, l.id));
+    await m.db.insert(m.user).values({ id: "fay", name: "fay", email: "fay@example.com" }).onConflictDoNothing();
+    await expect(m.joinLeague("fay", l.inviteCode, "too late")).rejects.toThrow(/already under way/);
+    await m.db.update(m.leagues).set({ format: "season_draft" }).where(eq(m.leagues.id, l.id));
+
+    // A day later the drivers go back into the pool.
+    await m.db.update(m.races).set({ scheduledAt: second.scheduledAt }).where(eq(m.races.id, second.id));
+    const fresh = { ...l };
+    await Promise.all([m.settleLeague(fresh), m.settleLeague({ ...l })]);
+    expect((await m.getLeague(l.id))!.chops).toEqual([{ raceId: second.id, teams: [gone.id] }]);
+    expect((await m.getRosters(l.id)).some((r) => r.teamId === gone.id)).toBe(false);
+    expect(await lineupOf(gone.id, second.id)).toBeDefined();
+    expect(await lineupOf(gone.id, fifth.id)).toBeUndefined();
+    const current = (await m.getLeague(l.id))!;
+    await m.addDrop(current, safe.id, gone.driver, safe.driver);
+    expect((await m.getRosters(l.id)).find((r) => r.driverId === gone.driver)!.teamId).toBe(safe.id);
+    const view = await m.getRaceView(current, await raceRow(second.id), safe.id);
+    expect(view.chop).toMatch(/was chopped after this race\.$/);
+    expect(view.teams.every((t) => t.counts)).toBe(true);
+    expect(view.teams.find((t) => t.teamId === gone.id)!.note).toBe("Chopped after race 2");
+    expect(view.outLabel).toBe("Already chopped");
+
+    // Race 3 decides it between the two left, and the chopped team isn't given a lineup.
+    await m.syncSchedule(season);
+    await m.db.update(m.races).set({ status: "final" }).where(eq(m.races.id, third.id));
+    await m.settleLeague((await m.getLeague(l.id))!);
+    expect(await lineupOf(gone.id, third.id)).toBeUndefined();
+    const over = await chopped();
+    expect(over.champion).not.toBeNull();
+    expect(over.teams.map((t) => t.state)).toEqual(["champion", "out", "out"]);
+    expect(over.teams[2]!.teamId).toBe(gone.id);
+    expect((await m.getLeague(l.id))!.chops).toHaveLength(2);
+  });
+
+  it("leaves chopped teams out of weekly drafts", async () => {
+    const made = await league("weekly_draft", (s) => { s.standings = "chopped"; s.starters = 2; });
+    const l = await backdate(made.l.id, 3);
+    const third = (await m.getPointsRaces(1, season))[2]!;
+    const field = [...(await m.getRaceStats([third.id])).get(third.id)!].map(([id, s]) => ({ id, pts: m.scoreDriver(s, l.scoring).total })).sort((a, b) => b.pts - a.pts);
+    const [ann, ben, cat] = made.teams.map((t) => t.id) as [string, string, string];
+    for (const [i, id] of [ann, cat, ben].entries()) await m.db.insert(m.lineups).values({ teamId: id, raceId: third.id, starters: [field[i * 10]!.id], garage: [] });
+    await m.settleLeague(l);
+    expect((await m.getLeague(l.id))!.chops).toEqual([{ raceId: third.id, teams: [ben] }]);
+    const now = (await m.getLeague(l.id))!;
+    const draft = await m.startDraft(now, (await m.getCurrentDraft(now))!);
+    expect([...draft.order].sort()).toEqual([ann, cat].sort());
+    // With one team left there's nobody to draft against.
+    await m.db.update(m.leagues).set({ chops: [...now.chops, { raceId: third.id, teams: [cat] }] }).where(eq(m.leagues.id, l.id));
+    await m.db.delete(m.teams).where(eq(m.teams.id, cat));
+    expect(await m.getCurrentDraft((await m.getLeague(l.id))!)).toBeNull();
+  });
+
+  it("plays 36 for 36 with one driver a race and no repeats", async () => {
+    const { l, team } = await league("one_and_done");
+    const ahead = (await m.getPointsRaces(1, season)).filter((r) => r.status === "scheduled" && !r.lineupsSeen && r.week! >= l.startWeek);
+    const [first, second] = [ahead[0]!, ahead[1]!];
+    const [a, b] = (await m.draftPool(l, first.id)) as [number, number];
+    const save = (raceId: number, starters: number[], garage: number[] = []) => m.saveLineup(l, team("ann"), raceId, { starters, garage });
+    await save(first.id, [a]);
+    await expect(save(first.id, [a, b])).rejects.toThrow(/You can start 1 driver\./);
+    await expect(save(first.id, [a], [b])).rejects.toThrow(/doesn't use a garage/);
+    await expect(save(second.id, [a])).rejects.toThrow(/no starts left/);
+    await save(first.id, [b]);
+    await save(second.id, [a]);
+    // Two teams can pick the same driver.
+    await m.saveLineup(l, team("ben"), first.id, { starters: [b], garage: [] });
+    expect(await m.getCurrentDraft(l)).toBeNull();
   });
 
   it("keeps lineups locked when a race is moved after they were shown", async () => {

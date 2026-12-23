@@ -1,6 +1,6 @@
 import { z } from "zod";
 
-export const FORMATS = ["season_draft", "weekly_starts", "weekly_draft"] as const;
+export const FORMATS = ["season_draft", "weekly_starts", "weekly_draft", "one_and_done"] as const;
 export type LeagueFormat = (typeof FORMATS)[number];
 
 export const FORMAT_INFO: Record<LeagueFormat, { name: string; short: string; summary: string; details: string[] }> = {
@@ -22,12 +22,22 @@ export const FORMAT_INFO: Record<LeagueFormat, { name: string; short: string; su
     summary: "Rosters reset each week. Draft again before every race, with the order set by standings, rotation or luck.",
     details: ["New draft each race", "Exclusive for the week", "Flexible draft order"],
   },
+  one_and_done: {
+    name: "36 for 36",
+    short: "One driver a race, each driver once",
+    summary: "Pick one driver for each race. Once you've used a driver, they're gone for the season. The highest total at the end wins.",
+    details: ["One pick per race", "No repeats all season", "Nobody gets knocked out"],
+  },
 };
 
-export const STANDINGS = ["points", "head_to_head"] as const;
+/** Formats where any driver in the field can be picked, instead of drivers a team drafted. */
+export const isOpenPool = (f: LeagueFormat) => f === "weekly_starts" || f === "one_and_done";
+
+export const STANDINGS = ["points", "head_to_head", "chopped"] as const;
 export const STANDINGS_INFO: Record<(typeof STANDINGS)[number], { name: string; summary: string }> = {
   points: { name: "Total points", summary: "Every team's points add up all season. The highest total wins the league." },
   head_to_head: { name: "Head to head", summary: "Face one other team each race. The higher score gets the win, and the best record leads the league. Total points break ties." },
+  chopped: { name: "Chopped", summary: "The lowest score goes home, race after race, until one team is left. Also known as a guillotine league." },
 };
 
 export const CHAMPIONSHIP = ["race", "points"] as const;
@@ -37,6 +47,8 @@ export const CHAMPIONSHIP_INFO: Record<(typeof CHAMPIONSHIP)[number], { name: st
 };
 export const DEFAULT_PLAYOFFS = { enabled: false, teams: 6, bonus: [50, 40, 30, 20, 10, 0], championship: "race" as (typeof CHAMPIONSHIP)[number] };
 
+export const DEFAULT_CHOPPED = { every: 1, out: 1 };
+
 /** What can still change between the start of qualifying and the green flag, in leagues that lock at qualifying. */
 export type LateRules = { changes: number; from: "any" | "garage"; garageOpen: boolean };
 export const DEFAULT_LOCK = { at: "race" as "race" | "qualifying", changes: 0, from: "any" as LateRules["from"], garageOpen: false };
@@ -45,9 +57,17 @@ export const settingsSchema = z
   .object({
     /**
      * Leagues made before a setting existed don't have it stored, whatever the types say. Those settings have a
-     * default here and are read with a helper: isHeadToHead, playoffRules, fullTimeSlots, lateRules.
+     * default here and are read with a helper: isHeadToHead, chopRules, playoffRules, fullTimeSlots, lateRules.
      */
     standings: z.enum(STANDINGS).default("points"),
+    chopped: z
+      .object({
+        /** Races between chops. Scores add up until the next one. */
+        every: z.number().int().min(1).max(12),
+        /** Teams sent home each time. */
+        out: z.number().int().min(1).max(10),
+      })
+      .default(DEFAULT_CHOPPED),
     playoffs: z
       .object({
         enabled: z.boolean(),
@@ -97,6 +117,7 @@ export type LeagueSettings = z.infer<typeof settingsSchema>;
 export const DEFAULT_SETTINGS: Record<LeagueFormat, LeagueSettings> = {
   season_draft: {
     standings: "points",
+    chopped: DEFAULT_CHOPPED,
     playoffs: DEFAULT_PLAYOFFS,
     lineupLock: DEFAULT_LOCK,
     starters: 3,
@@ -109,6 +130,7 @@ export const DEFAULT_SETTINGS: Record<LeagueFormat, LeagueSettings> = {
   },
   weekly_starts: {
     standings: "points",
+    chopped: DEFAULT_CHOPPED,
     playoffs: DEFAULT_PLAYOFFS,
     lineupLock: DEFAULT_LOCK,
     starters: 5,
@@ -121,6 +143,7 @@ export const DEFAULT_SETTINGS: Record<LeagueFormat, LeagueSettings> = {
   },
   weekly_draft: {
     standings: "points",
+    chopped: DEFAULT_CHOPPED,
     playoffs: DEFAULT_PLAYOFFS,
     lineupLock: DEFAULT_LOCK,
     starters: 3,
@@ -131,11 +154,27 @@ export const DEFAULT_SETTINGS: Record<LeagueFormat, LeagueSettings> = {
     freeAgents: false,
     carryOver: false,
   },
+  one_and_done: {
+    standings: "points",
+    chopped: DEFAULT_CHOPPED,
+    playoffs: DEFAULT_PLAYOFFS,
+    lineupLock: DEFAULT_LOCK,
+    starters: 1,
+    garage: { enabled: false, slots: 1 },
+    bench: 0,
+    startCap: { enabled: true, max: 1, resetForPlayoffs: false, fullTime: 0 },
+    draft: { pickSeconds: 90, order: "random", hoursBeforeRace: 24 },
+    freeAgents: false,
+    carryOver: false,
+  },
 };
 
 export type PlayoffRules = LeagueSettings["playoffs"];
-/** Null when the league doesn't have playoffs. */
-export const playoffRules = (s: LeagueSettings): PlayoffRules | null => (s.playoffs?.enabled ? s.playoffs : null);
+/** Null when the league doesn't have playoffs. Chopped leagues never do, since they knock teams out all season. */
+export const playoffRules = (s: LeagueSettings): PlayoffRules | null => (s.playoffs?.enabled && s.standings !== "chopped" ? s.playoffs : null);
+export type ChopRules = LeagueSettings["chopped"];
+/** Null unless the lowest scores get knocked out. */
+export const chopRules = (s: LeagueSettings): ChopRules | null => (s.standings === "chopped" ? (s.chopped ?? DEFAULT_CHOPPED) : null);
 export const fullTimeSlots = (s: LeagueSettings) => (s.startCap.enabled ? (s.startCap.fullTime ?? 0) : 0);
 /** Null when lineups stay open until the race starts. */
 export const lateRules = (s: LeagueSettings): LateRules | null =>
@@ -150,6 +189,14 @@ export const describeLate = (r: LateRules) =>
 export const isHeadToHead = (s: LeagueSettings) => s.standings === "head_to_head";
 
 export const garageSlots = (s: LeagueSettings) => (s.garage.enabled ? s.garage.slots : 0);
+
+/** 36 for 36 is a fixed game, so only the lock, the scoring and the team limit are up to the commissioner. */
+export const fitSettings = (format: LeagueFormat, s: LeagueSettings): LeagueSettings =>
+  format !== "one_and_done" ? s : { ...DEFAULT_SETTINGS.one_and_done, lineupLock: s.lineupLock };
+
+/** How a league is played, for the line under its name. */
+export const describeLeague = (format: LeagueFormat, s: LeagueSettings) =>
+  `${FORMAT_INFO[format].name}${isHeadToHead(s) ? ", head to head" : chopRules(s) ? ", chopped" : ""}`;
 
 /** Drivers each team ends up with after a draft. */
 export function rosterSize(format: LeagueFormat, s: LeagueSettings) {

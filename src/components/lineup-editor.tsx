@@ -133,7 +133,7 @@ export function LineupEditor(props: {
   /** What a phone has room for. Wider screens get columns instead. */
   const brief = (d: LineupDriver) => (
     <span className="lg:hidden">
-      {[d.fullTime ? "Full-time" : d.startsLeft != null && `${d.startsLeft} of ${startCap} left`, d.avgFinish != null ? `avg ${d.avgFinish.toFixed(1)}` : "no starts yet"].filter(Boolean).join(", ")}
+      {[d.fullTime ? "Full-time" : d.startsLeft != null && (startCap === 1 ? (d.startsLeft ? "Not used yet" : "Already used") : `${d.startsLeft} of ${startCap} left`), d.avgFinish != null ? `avg ${d.avgFinish.toFixed(1)}` : "no starts yet"].filter(Boolean).join(", ")}
     </span>
   );
   const stats = (d: LineupDriver) => (
@@ -142,7 +142,7 @@ export function LineupEditor(props: {
       <Stat label="Points" value={d.points} />
       <Stat label="Avg finish" value={d.avgFinish?.toFixed(1) ?? "–"} />
       <Stat label="Last 3" value={d.recent.slice(0, 3).join(", ") || "–"} />
-      <Stat label={d.fullTime ? "Every race" : d.startsLeft != null ? "Starts left" : "Top 10s"} value={d.fullTime ? "Full-time" : d.startsLeft != null ? `${d.startsLeft} of ${startCap}` : d.top10} />
+      <Stat label={d.fullTime ? "Every race" : d.startsLeft != null ? (startCap === 1 ? "This season" : "Starts left") : "Top 10s"} value={d.fullTime ? "Full-time" : d.startsLeft != null ? (startCap === 1 ? (d.startsLeft ? "Not used" : "Used") : `${d.startsLeft} of ${startCap}`) : d.top10} />
     </>
   );
   const team = (d: LineupDriver) => (d.entered ? <span className="hidden lg:inline">{d.team ?? "Independent"}</span> : <span className="block font-semibold text-caution lg:inline">Not on the entry list</span>);
@@ -190,8 +190,8 @@ export function LineupEditor(props: {
       )}
       <section aria-labelledby="starters">
         <div className="mb-3 flex items-end justify-between gap-3">
-          <h2 id="starters" className="display text-3xl uppercase">Starters</h2>
-          <p className="text-muted">{props.starterSlots - openStarters} of {props.starterSlots} set</p>
+          <h2 id="starters" className="display text-3xl uppercase">{props.starterSlots === 1 ? "Your driver" : "Starters"}</h2>
+          {props.starterSlots > 1 && <p className="text-muted">{props.starterSlots - openStarters} of {props.starterSlots} set</p>}
         </div>
         <ol className="panel divide-y divide-line overflow-hidden">{slots.starters.map((_, index) => row({ area: "starters", index }))}</ol>
       </section>

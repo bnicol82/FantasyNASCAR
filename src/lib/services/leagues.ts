@@ -5,7 +5,7 @@ import { cache } from "react";
 import { requireUser } from "@/lib/auth";
 import { db, drafts, leagues, races, teams, user, type Conn } from "@/lib/db";
 import type { Scoring } from "@/lib/game/scoring";
-import { rosterSize, type LeagueFormat, type LeagueSettings } from "@/lib/game/settings";
+import { chopRules, rosterSize, type LeagueFormat, type LeagueSettings } from "@/lib/game/settings";
 import { getPointsRaces } from "./races";
 
 export type League = typeof leagues.$inferSelect;
@@ -130,6 +130,7 @@ export async function joinLeague(userId: string, code: string, teamName: string)
       const draft = await tx.query.drafts.findFirst({ where: eq(drafts.leagueId, leagueId) });
       if (draft && draft.status !== "scheduled") throw new GameError("This league has already drafted, so it can't take new teams.");
     }
+    if (chopRules(league!.settings) && (await rulesLocked(league!, tx))) throw new GameError("This chopped league is already under way, so it can't take new teams.");
     await tx.insert(teams).values({ leagueId, userId, name: teamName });
     return leagueId;
   });

@@ -2,7 +2,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { redirect } from "next/navigation";
 import { getUser } from "@/lib/auth";
-import { FORMAT_INFO, isHeadToHead } from "@/lib/game/settings";
+import { chopRules, FORMAT_INFO, isHeadToHead, STANDINGS_INFO } from "@/lib/game/settings";
 import { SERIES } from "@/lib/nascar/series";
 import { getInvite } from "@/lib/services/leagues";
 import { JoinForm } from "./form";
@@ -29,8 +29,8 @@ export default async function JoinPage({ params }: { params: Promise<{ code: str
       <div className="panel mx-auto max-w-md p-6">
         <p className="text-muted">You&apos;re invited to join</p>
         <h1 className="display text-4xl uppercase">{league.name}</h1>
-        <p className="mt-2">{FORMAT_INFO[league.format].name}, {isHeadToHead(league.settings) ? "head to head" : "total points"}, {SERIES[league.seriesId]?.name} {league.season}. {teams.length} of {league.maxTeams} teams are in.</p>
-        <p className="mt-2 text-muted">{FORMAT_INFO[league.format].summary}</p>
+        <p className="mt-2">{FORMAT_INFO[league.format].name}, {isHeadToHead(league.settings) ? "head to head" : chopRules(league.settings) ? "chopped" : "total points"}, {SERIES[league.seriesId]?.name} {league.season}. {teams.length} of {league.maxTeams} teams are in.</p>
+        <p className="mt-2 text-muted">{FORMAT_INFO[league.format].summary}{chopRules(league.settings) && ` ${STANDINGS_INFO.chopped.summary}`}</p>
         {user ? <JoinForm code={league.inviteCode} suggested={`${user.name.split(" ")[0]} Racing`} /> : (
           <div className="mt-5 flex flex-wrap gap-2">
             <Link href={`/login?new=1&next=${next}`} className="btn btn-primary">Create an account to join</Link>

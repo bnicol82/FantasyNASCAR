@@ -50,6 +50,13 @@
       "when": 1798035413649,
       "tag": "0006_qualifying_lock",
       "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "7",
+      "when": 1798035903959,
+      "tag": "0007_game_modes",
+      "breakpoints": true
     }
   ]
 }

@@ -3,7 +3,8 @@
 import { useId, useState, type ReactNode } from "react";
 import { duration, ordinal, plural } from "@/lib/format";
 import { SCORING_PRESETS, type Scoring } from "@/lib/game/scoring";
-import { CHAMPIONSHIP, CHAMPIONSHIP_INFO, DEFAULT_LOCK, DEFAULT_PLAYOFFS, isHeadToHead, rosterSize, STANDINGS, STANDINGS_INFO, type LeagueFormat, type LeagueSettings, type PlayoffRules } from "@/lib/game/settings";
+import { racesToWin } from "@/lib/game/chopped";
+import { CHAMPIONSHIP, CHAMPIONSHIP_INFO, chopRules, DEFAULT_CHOPPED, DEFAULT_LOCK, DEFAULT_PLAYOFFS, isHeadToHead, isOpenPool, rosterSize, STANDINGS, STANDINGS_INFO, type LeagueFormat, type LeagueSettings, type PlayoffRules } from "@/lib/game/settings";
 
 export type Rules = { settings: LeagueSettings; scoring: Scoring; maxTeams: number; draftAt: string | null };
 
@@ -78,6 +79,14 @@ const PRESETS = [
   { key: "custom", name: "Custom", text: "Set every number yourself. Starts from whichever system you had selected." },
 ] as const;
 
+/** How long a chopped league lasts, and how to make it last longer. */
+function pace(teams: number, rules: { every: number; out: number }) {
+  const races = racesToWin(teams, rules);
+  if (races > 36) return `With ${teams} teams, that takes ${races} races, longer than a season. Whoever has the most points among the teams left would win.`;
+  const longest = Math.floor(36 / Math.ceil((teams - 1) / rules.out));
+  return `A full league of ${teams} would have a winner after ${plural(races, "race")}.${longest > rules.every && longest <= 12 ? ` To last most of a Cup season, chop every ${longest}.` : ""}`;
+}
+
 const PICK_TIMES = [30, 60, 90, 120, 300, 3600, 14_400, 28_800];
 
 /** datetime-local wants the visitor's own wall clock without an offset. */
@@ -92,26 +101,42 @@ export function RulesFields({ format, value, onChange }: { format: LeagueFormat;
   const score = (patch: Partial<Scoring>) => onChange({ ...value, scoring: { ...scoring, ...patch, preset: "custom" } });
   const custom = scoring.preset === "custom";
   const roster = rosterSize(format, settings);
-  const drafts = format !== "weekly_starts";
+  const drafts = !isOpenPool(format);
+  // 36 for 36 is a fixed game, so most of these don't apply.
+  const fixed = format === "one_and_done";
   const needed = value.maxTeams * roster;
   // Leagues made before there were playoffs have nothing stored.
   const playoffs = settings.playoffs ?? DEFAULT_PLAYOFFS;
+  const chopping = chopRules(settings);
+  const setChopped = (patch: Partial<LeagueSettings["chopped"]>) => set({ chopped: { ...(settings.chopped ?? DEFAULT_CHOPPED), ...patch } });
   const lock = settings.lineupLock ?? DEFAULT_LOCK;
   const setLock = (patch: Partial<LeagueSettings["lineupLock"]>) => set({ lineupLock: { ...lock, ...patch } });
   const setPlayoffs = (patch: Partial<PlayoffRules>) => set({ playoffs: { ...playoffs, ...patch } });
 
   return (
     <div className="grid gap-4 lg:grid-cols-2">
-      <Group title="How to win the league" wide>
-        <div className="grid gap-2 sm:grid-cols-2">
+      {!fixed && <Group title="How to win the league" wide>
+        <div className="grid gap-2 sm:grid-cols-3">
           {STANDINGS.map((mode) => (
-            <Choice key={mode} group="standings" name={STANDINGS_INFO[mode].name} text={STANDINGS_INFO[mode].summary} checked={isHeadToHead(settings) === (mode === "head_to_head")} onChange={() => set({ standings: mode })} />
+            <Choice key={mode} group="standings" name={STANDINGS_INFO[mode].name} text={STANDINGS_INFO[mode].summary} checked={(settings.standings ?? "points") === mode} onChange={() => set({ standings: mode })} />
           ))}
         </div>
         {isHeadToHead(settings) && <p className="mt-3 text-sm text-muted">Everyone faces every other team once before any rematches. With an odd number of teams, the one left over faces the average score of the other teams, so nobody sits out a week.</p>}
-      </Group>
+        {chopping && (
+          <div className="mt-3 grid gap-x-10 md:grid-cols-2">
+            <div>
+              <NumberField label="Races between chops" hint="With more than one, scores add up until the next chop." value={chopping.every} min={1} max={12} onChange={(every) => setChopped({ every })} />
+              <NumberField label="Teams chopped each time" value={chopping.out} min={1} max={10} onChange={(out) => setChopped({ out })} />
+            </div>
+            <div className="py-2 text-sm text-muted">
+              <p className="text-base text-ink">{pace(value.maxTeams, chopping)}</p>
+              <p className="mt-2">A chop becomes official a day after the race, in case NASCAR throws out a result.{format === "season_draft" && settings.freeAgents && " That's when a chopped team's drivers become free agents."} Nobody can join once the first race has started.</p>
+            </div>
+          </div>
+        )}
+      </Group>}
 
-      <Group title="Playoffs" wide>
+      {!fixed && !chopping && <Group title="Playoffs" wide>
         <Toggle
           label="Finish the season with playoffs"
           hint="They start when NASCAR's playoffs do and always go by total points, even in head-to-head leagues. The lowest team goes home every three races, until three are left for the championship race."
@@ -138,11 +163,12 @@ export function RulesFields({ format, value, onChange }: { format: LeagueFormat;
             </div>
           </div>
         )}
-      </Group>
+      </Group>}
 
       <Group title="Teams and lineups">
         <NumberField label="Team limit" value={value.maxTeams} min={2} max={100} onChange={(maxTeams) => onChange({ ...value, maxTeams })} />
-        <NumberField label="Starters" hint="Drivers who score each race" value={settings.starters} min={1} max={10} onChange={(starters) => set({ starters })} />
+        {!fixed && <NumberField label="Starters" hint="Drivers who score each race" value={settings.starters} min={1} max={10} onChange={(starters) => set({ starters })} />}
+        {fixed && <p className="mt-1 text-sm text-muted">Each team picks one driver per race and can&apos;t use anyone twice. A missed pick scores zero.</p>}
         {format === "season_draft" && <NumberField label="Bench" hint="Extra drivers each team keeps in reserve" value={settings.bench} min={0} max={8} onChange={(bench) => set({ bench })} />}
         {drafts && (
           <p className={`mt-1 text-sm ${needed > 36 ? "font-semibold text-stop" : "text-muted"}`}>
@@ -151,10 +177,10 @@ export function RulesFields({ format, value, onChange }: { format: LeagueFormat;
         )}
       </Group>
 
-      <Group title="Garage">
+      {!fixed && <Group title="Garage">
         <Toggle label="Use a garage" hint="Park a backup driver, then swap them in for a starter during the race. Swaps close when stage 3 starts." checked={settings.garage.enabled} onChange={(enabled) => set({ garage: { ...settings.garage, enabled } })} />
         {settings.garage.enabled && <NumberField label="Garage spots" value={settings.garage.slots} min={1} max={3} onChange={(slots) => set({ garage: { ...settings.garage, slots } })} />}
-      </Group>
+      </Group>}
 
       <Group title="Lineup lock" wide>
         <div className="grid gap-2 sm:grid-cols-2">
@@ -221,7 +247,7 @@ export function RulesFields({ format, value, onChange }: { format: LeagueFormat;
         </Group>
       )}
 
-      {format !== "weekly_draft" && (
+      {format !== "weekly_draft" && !fixed && (
         <Group title="Season rules">
           {format === "season_draft" && <Toggle label="Free agents" hint="Managers can swap a driver for one nobody owns at any time." checked={settings.freeAgents} onChange={(freeAgents) => set({ freeAgents })} />}
           <Toggle
