@@ -11,7 +11,7 @@ import { getRaceView } from "@/lib/services/live";
 import { getPairings } from "@/lib/services/matchups";
 import { getPointsRaces } from "@/lib/services/races";
 import { getLeagueScores } from "@/lib/services/scores";
-import { pickRace, teamNames, toBanner } from "@/lib/services/view";
+import { bannerLock, pickRace, teamNames, toBanner } from "@/lib/services/view";
 import { standingNote } from "@/lib/standing";
 
 export const metadata: Metadata = { title: "Scores" };
@@ -43,7 +43,7 @@ export default async function ScoreboardPage({ params, searchParams }: { params:
     };
     return (
       <>
-        <RaceBanner race={toBanner(race)} garage={usesGarage} started={false}>{picker}</RaceBanner>
+        <RaceBanner race={toBanner(race)} garage={usesGarage} started={false} lock={bannerLock(league, race)}>{picker}</RaceBanner>
         <div className="mx-auto max-w-6xl px-4 py-6">
           {pairs.length > 0 && (
             <>
@@ -55,7 +55,7 @@ export default async function ScoreboardPage({ params, searchParams }: { params:
               </ul>
             </>
           )}
-          <p className="text-muted">Scores start at the green flag. Everyone&apos;s lineup stays hidden until lineups lock.{pairs.length > 0 && teams.length < league.maxTeams && " These matchups can change if a team joins or leaves before then."}</p>
+          <p className="text-muted">Scores start at the green flag. Everyone&apos;s lineup stays hidden until then.{pairs.length > 0 && teams.length < league.maxTeams && " These matchups can change if a team joins or leaves before then."}</p>
         </div>
       </>
     );

@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
 import { duration, plural, points } from "@/lib/format";
-import { CHAMPIONSHIP_INFO, FORMAT_INFO, fullTimeSlots, garageSlots, isHeadToHead, playoffRules, STANDINGS_INFO } from "@/lib/game/settings";
+import { CHAMPIONSHIP_INFO, describeLate, FORMAT_INFO, fullTimeSlots, garageSlots, isHeadToHead, lateRules, playoffRules, STANDINGS_INFO } from "@/lib/game/settings";
 import { ScoringSummary } from "@/components/rules-fields";
 import { db } from "@/lib/db";
 import { getFullTime } from "@/lib/services/full-time";
@@ -14,6 +14,7 @@ export default async function SettingsPage({ params }: { params: Promise<{ id: s
   const { league, team, teams, isCommissioner } = await requireMember((await params).id);
   const s = league.settings;
   const playoffs = playoffRules(s);
+  const late = lateRules(s);
   const [fullTime, pool, locked, draft] = await Promise.all([
     getFullTime(league, team.id),
     getDriverPool(league.seriesId, league.season),
@@ -32,9 +33,11 @@ export default async function SettingsPage({ params }: { params: Promise<{ id: s
     ] as [string, string][]) : [["Playoffs", "None"]] as [string, string][]),
     ["Starters", String(s.starters)],
     ["Garage", slots ? `${plural(slots, "driver")}, swaps close when stage 3 starts` : "Not used"],
-    ...(league.format === "season_draft" ? ([["Bench", String(s.bench)], ["Free agents", s.freeAgents ? "Open all season" : "Not allowed"]] as [string, string][]) : []),
+    ["Lineups lock", late ? "When qualifying starts" : "When the race starts"],
+    ...(late ? ([["After qualifying starts", describeLate(late)]] as [string, string][]) : []),
+    ...(league.format === "season_draft" ? ([["Bench", String(s.bench)], ["Free agents", s.freeAgents ? (late ? "Open, except between qualifying and the race" : "Open all season") : "Not allowed"]] as [string, string][]) : []),
     ...(league.format === "weekly_starts" ? ([["Starts per driver", s.startCap.enabled ? `${s.startCap.max}${s.startCap.resetForPlayoffs ? ", reset for the postseason" : " for the season"}` : "Unlimited"], ...(s.startCap.enabled ? [["Full-time drivers", fullTimeSlots(s) ? `${fullTimeSlots(s)} per team` : "None"]] : [])] as [string, string][]) : []),
-    ...(league.format === "weekly_draft" ? ([["Draft opens", `${plural(s.draft.hoursBeforeRace, "hour")} before each race`], ["Draft order", { random: "Random", rotate: "Rotates each week", reverse_standings: "Last place picks first" }[s.draft.order]]] as [string, string][]) : []),
+    ...(league.format === "weekly_draft" ? ([["Draft opens", `${plural(s.draft.hoursBeforeRace, "hour")} before ${late ? "qualifying" : "each race"}`], ["Draft order", { random: "Random", rotate: "Rotates each week", reverse_standings: "Last place picks first" }[s.draft.order]]] as [string, string][]) : []),
     ...(league.format !== "weekly_starts" ? ([["Time per pick", duration(s.draft.pickSeconds)]] as [string, string][]) : []),
     ["Missed lineups", s.carryOver ? "Last week's lineup runs again" : league.format === "weekly_starts" ? "Score zero" : "Filled from your drivers"],
   ];

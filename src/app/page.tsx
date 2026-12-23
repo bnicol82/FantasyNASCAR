@@ -5,8 +5,8 @@ import { LocalTime } from "@/components/time";
 import { getUser } from "@/lib/auth";
 import { TeamBadge } from "@/components/team-badge";
 import { ordinal, plural, points, record } from "@/lib/format";
-import { lineupLocked } from "@/lib/game/race-window";
-import { FORMAT_INFO, FORMATS, isHeadToHead } from "@/lib/game/settings";
+import { lineupLocked, lineupPhase } from "@/lib/game/race-window";
+import { FORMAT_INFO, FORMATS, isHeadToHead, lateRules } from "@/lib/game/settings";
 import { seriesShort } from "@/lib/nascar/series";
 import { db } from "@/lib/db";
 import { getCurrentDraft } from "@/lib/services/drafts";
@@ -81,6 +81,10 @@ async function leagueStatus({ league, team }: Awaited<ReturnType<typeof getMyLea
   if (lineupLocked(race, new Date())) return { ...common, urgent: race.status === "live", status: race.status === "live" ? `Live now: ${race.name}` : `${race.name} is about to start` };
   if (league.format === "weekly_draft" && draft?.status === "scheduled" && draft.raceId === race.id) {
     return { ...common, href: `${base}/draft`, status: draft.scheduledAt ? <>Next draft <LocalTime at={draft.scheduledAt.toISOString()} /></> : "Waiting to draft" };
+  }
+  const late = lateRules(league.settings);
+  if (late && lineupPhase(race, true, new Date()) === "late") {
+    return { ...common, status: late.changes || late.garageOpen ? `Qualifying has started for ${race.name}. You can still make some changes` : `Lineups are locked for ${race.name}` };
   }
   const lineup = await db.query.lineups.findFirst({ where: (l, { and, eq }) => and(eq(l.teamId, team.id), eq(l.raceId, race.id)) });
   const open = league.settings.starters - (lineup?.starters.length ?? 0);

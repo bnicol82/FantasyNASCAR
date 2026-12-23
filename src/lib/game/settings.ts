@@ -37,11 +37,15 @@ export const CHAMPIONSHIP_INFO: Record<(typeof CHAMPIONSHIP)[number], { name: st
 };
 export const DEFAULT_PLAYOFFS = { enabled: false, teams: 6, bonus: [50, 40, 30, 20, 10, 0], championship: "race" as (typeof CHAMPIONSHIP)[number] };
 
+/** What can still change between the start of qualifying and the green flag, in leagues that lock at qualifying. */
+export type LateRules = { changes: number; from: "any" | "garage"; garageOpen: boolean };
+export const DEFAULT_LOCK = { at: "race" as "race" | "qualifying", changes: 0, from: "any" as LateRules["from"], garageOpen: false };
+
 export const settingsSchema = z
   .object({
     /**
      * Leagues made before a setting existed don't have it stored, whatever the types say. Those settings have a
-     * default here and are read with a helper: isHeadToHead, playoffRules, fullTimeSlots.
+     * default here and are read with a helper: isHeadToHead, playoffRules, fullTimeSlots, lateRules.
      */
     standings: z.enum(STANDINGS).default("points"),
     playoffs: z
@@ -53,6 +57,17 @@ export const settingsSchema = z
         championship: z.enum(CHAMPIONSHIP),
       })
       .default(DEFAULT_PLAYOFFS),
+    lineupLock: z
+      .object({
+        at: z.enum(["race", "qualifying"]),
+        /** Drivers each team can still change once qualifying starts. */
+        changes: z.number().int().min(0).max(10),
+        /** Where the replacements can come from. */
+        from: z.enum(["any", "garage"]),
+        /** The garage can be refilled until the green flag, without using up a change. */
+        garageOpen: z.boolean(),
+      })
+      .default(DEFAULT_LOCK),
     starters: z.number().int().min(1).max(10),
     garage: z.object({ enabled: z.boolean(), slots: z.number().int().min(1).max(3) }),
     /** Extra roster spots that never score. Only used by season drafts. */
@@ -83,6 +98,7 @@ export const DEFAULT_SETTINGS: Record<LeagueFormat, LeagueSettings> = {
   season_draft: {
     standings: "points",
     playoffs: DEFAULT_PLAYOFFS,
+    lineupLock: DEFAULT_LOCK,
     starters: 3,
     garage: { enabled: true, slots: 1 },
     bench: 1,
@@ -94,6 +110,7 @@ export const DEFAULT_SETTINGS: Record<LeagueFormat, LeagueSettings> = {
   weekly_starts: {
     standings: "points",
     playoffs: DEFAULT_PLAYOFFS,
+    lineupLock: DEFAULT_LOCK,
     starters: 5,
     garage: { enabled: true, slots: 1 },
     bench: 0,
@@ -105,6 +122,7 @@ export const DEFAULT_SETTINGS: Record<LeagueFormat, LeagueSettings> = {
   weekly_draft: {
     standings: "points",
     playoffs: DEFAULT_PLAYOFFS,
+    lineupLock: DEFAULT_LOCK,
     starters: 3,
     garage: { enabled: true, slots: 1 },
     bench: 0,
@@ -119,6 +137,16 @@ export type PlayoffRules = LeagueSettings["playoffs"];
 /** Null when the league doesn't have playoffs. */
 export const playoffRules = (s: LeagueSettings): PlayoffRules | null => (s.playoffs?.enabled ? s.playoffs : null);
 export const fullTimeSlots = (s: LeagueSettings) => (s.startCap.enabled ? (s.startCap.fullTime ?? 0) : 0);
+/** Null when lineups stay open until the race starts. */
+export const lateRules = (s: LeagueSettings): LateRules | null =>
+  s.lineupLock?.at === "qualifying"
+    ? { changes: s.lineupLock.changes, from: s.garage.enabled ? s.lineupLock.from : "any", garageOpen: s.garage.enabled && s.lineupLock.garageOpen }
+    : null;
+export const describeLate = (r: LateRules) =>
+  [
+    r.changes ? `${r.changes} driver${r.changes === 1 ? "" : "s"} can change${r.from === "garage" ? ", only from the garage" : ""}` : r.garageOpen ? "Starters are locked" : "Nothing can change",
+    r.garageOpen && "the garage stays open",
+  ].filter(Boolean).join(", ");
 export const isHeadToHead = (s: LeagueSettings) => s.standings === "head_to_head";
 
 export const garageSlots = (s: LeagueSettings) => (s.garage.enabled ? s.garage.slots : 0);

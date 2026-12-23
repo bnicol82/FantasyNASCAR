@@ -1,4 +1,4 @@
-import { garageSlots, type LeagueFormat, type LeagueSettings } from "./settings";
+import { garageSlots, type LateRules, type LeagueFormat, type LeagueSettings } from "./settings";
 
 export type Lineup = { starters: number[]; garage: number[] };
 
@@ -39,6 +39,25 @@ export function validateLineup(
     if (startsLeft(ctx, id) === 0) return `${nameOf(id)} has no starts left.`;
   }
   return null;
+}
+
+/**
+ * Compares a lineup with the one a team had when qualifying started. A change is a driver who wasn't starting then, or
+ * one who wasn't in the lineup at all being parked in the garage. Trading places counts once, and undoing a change gives it back.
+ */
+export function lateChanges(before: Lineup, next: Lineup, rules: LateRules): { used: number; problem: string | null } {
+  const parked = rules.garageOpen ? [] : next.garage.filter((d) => !before.garage.includes(d) && !before.starters.includes(d));
+  const started = next.starters.filter((d) => !before.starters.includes(d));
+  const used = started.length + parked.length;
+  let problem: string | null = null;
+  if (used > 0 && rules.changes === 0) {
+    problem = rules.garageOpen ? "Only the garage can change now that qualifying has started." : "Lineups locked when qualifying started.";
+  } else if (rules.from === "garage" && (parked.length || started.some((d) => !before.garage.includes(d)))) {
+    problem = "New starters can only come from the garage you had when qualifying started.";
+  } else if (used > rules.changes) {
+    problem = `You can only change ${rules.changes} driver${rules.changes === 1 ? "" : "s"} after qualifying starts. This lineup changes ${used}.`;
+  }
+  return { used, problem };
 }
 
 /** Trade a starter for a garage driver. The rest of the lineup keeps its order. */

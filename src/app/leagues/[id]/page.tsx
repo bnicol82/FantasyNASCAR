@@ -7,19 +7,19 @@ import { RaceBanner } from "@/components/race-banner";
 import { RaceGarage } from "@/components/race-room";
 import { WeekPicker } from "@/components/week-picker";
 import { db } from "@/lib/db";
-import { lineupLocked } from "@/lib/game/race-window";
+import { lineupLocked, lineupPhase } from "@/lib/game/race-window";
 import { startsLeft } from "@/lib/game/lineup";
-import { garageSlots } from "@/lib/game/settings";
+import { garageSlots, lateRules } from "@/lib/game/settings";
 import { getCurrentDraft } from "@/lib/services/drafts";
 import { getFullTime } from "@/lib/services/full-time";
 import { requireMember, type League, type Team } from "@/lib/services/leagues";
-import { ownedDrivers, settleLeague, startUsage } from "@/lib/services/lineups";
+import { lineupBefore, ownedDrivers, settleLeague, startUsage } from "@/lib/services/lineups";
 import { getRaceView } from "@/lib/services/live";
 import { getOdds } from "@/lib/services/odds";
 import { getPairings } from "@/lib/services/matchups";
 import { getDriverPool, getEntries, getPointsRaces } from "@/lib/services/races";
 import { getLeagueScores } from "@/lib/services/scores";
-import { pickRace, teamNames, toBanner } from "@/lib/services/view";
+import { bannerLock, pickRace, teamNames, toBanner } from "@/lib/services/view";
 import { standingNote } from "@/lib/standing";
 import { plural } from "@/lib/format";
 
@@ -54,6 +54,9 @@ export default async function LineupPage({ params, searchParams }: { params: Pro
     getLeagueScores(league.id),
   ]);
   const eligible = new Set(owned);
+  const rules = lateRules(league.settings);
+  const late = rules && lineupPhase(race, true, new Date()) === "late" ? { rules, before: await lineupBefore(league, team.id, race, owned) } : null;
+  const shown = saved ?? late?.before;
   const { playoff } = standings.find((s) => s.teamId === team.id)!;
   const out = race.isPlayoff && playoff && (playoff === "missed" || playoff.state === "out");
   const openSpots = fullTime.slots - (fullTime.active.get(team.id)?.length ?? 0);
@@ -71,7 +74,7 @@ export default async function LineupPage({ params, searchParams }: { params: Pro
 
   return (
     <>
-      <RaceBanner race={toBanner(race)} garage={slots > 0} started={false}>{picker}</RaceBanner>
+      <RaceBanner race={toBanner(race)} garage={slots > 0} started={false} lock={bannerLock(league, race)}>{picker}</RaceBanner>
       <UpcomingMatchup league={league} raceId={race.id} myTeamId={team.id} teams={teams} />
       {(out || openSpots > 0) && (
         <div className="mx-auto max-w-6xl px-4 pt-5">
@@ -87,7 +90,8 @@ export default async function LineupPage({ params, searchParams }: { params: Pro
         garageSlots={slots}
         startCap={league.settings.startCap.enabled ? league.settings.startCap.max : null}
         drivers={drivers}
-        initial={{ starters: saved?.starters ?? [], garage: saved?.garage ?? [] }}
+        initial={{ starters: shown?.starters ?? [], garage: shown?.garage ?? [] }}
+        late={late}
         auto={saved?.auto ?? false}
         ownedOnly={league.format !== "weekly_starts"}
         oddsAt={odds?.updatedAt.toISOString() ?? null}
@@ -105,5 +109,5 @@ async function UpcomingMatchup({ league, raceId, myTeamId, teams }: { league: Le
   const { standings } = await getLeagueScores(league.id);
   const side = (id: string | null) =>
     id ? { team: teamNames(teams)[id]!, note: standingNote(standings.find((s) => s.teamId === id)!), points: null } : { team: null, note: AVERAGE_NOTE, points: null };
-  return <MatchupStrip you={side(myTeamId)} opponent={side(pair[0] === myTeamId ? pair[1] : pair[0])} result="Lineups are hidden until they lock" />;
+  return <MatchupStrip you={side(myTeamId)} opponent={side(pair[0] === myTeamId ? pair[1] : pair[0])} result="Lineups are hidden until the race starts" />;
 }

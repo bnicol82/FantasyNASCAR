@@ -138,7 +138,10 @@ export function createSim(opts: SimOptions) {
       stage_1_laps: r.stages[0], stage_2_laps: r.stages[1], stage_3_laps: r.stages[2],
       winner_driver_id: leaderLap(r) >= r.laps ? run(r).orders[r.laps]![0] : null, playoff_round: r.index >= total - 10 ? 1 : 0,
       television_broadcaster: ["FOX", "FS1", "PRIME", "TNT", "USA", "NBC"][r.index % 6],
-      schedule: [{ event_name: "Race", run_type: 3, start_time_utc: iso(r.at), notes: "" }],
+      schedule: [
+        { event_name: "Qualifying", run_type: 2, start_time_utc: iso(new Date(r.at.getTime() - 20 * 3600_000)), notes: "" },
+        { event_name: "Race", run_type: 3, start_time_utc: iso(r.at), notes: "" },
+      ],
     }));
     const exhibition = { ...rows[0]!, race_id: firstId + 99, race_name: "Preseason Clash", race_type_id: 2, schedule: [], race_date: iso(new Date(races[0]!.at.getTime() - 14 * 86_400_000)), winner_driver_id: 1361 };
     return { series_1: [exhibition, ...rows], series_2: [], series_3: [] };

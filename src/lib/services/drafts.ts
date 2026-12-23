@@ -2,9 +2,10 @@ import { and, asc, eq, isNull, lte } from "drizzle-orm";
 import { db, draftPicks, draftQueues, drafts, leagues, lineups, races, raceEntries, rosterDrivers, teams, type Tx } from "@/lib/db";
 import { autoPick, shuffle, teamOnClock, totalPicks, weeklyOrder } from "@/lib/game/draft";
 import { defaultLineup } from "@/lib/game/lineup";
-import { rosterSize } from "@/lib/game/settings";
+import { locksAt } from "@/lib/game/race-window";
+import { lateRules, rosterSize } from "@/lib/game/settings";
 import { GameError, type League } from "./leagues";
-import { getDriverPool, getPointsRaces } from "./races";
+import { getDriverPool, getPointsRaces, type Race } from "./races";
 import { getLeagueScores } from "./scores";
 
 export type Draft = typeof drafts.$inferSelect;
@@ -32,8 +33,11 @@ export async function getCurrentDraft(league: League): Promise<Draft | null> {
   return ensureWeeklyDraft(league, next);
 }
 
-async function ensureWeeklyDraft(league: League, race: { id: number; scheduledAt: Date }): Promise<Draft> {
-  const opens = new Date(race.scheduledAt.getTime() - league.settings.draft.hoursBeforeRace * 3600_000);
+/** A weekly draft has to be over before its lineups lock. */
+const draftCloses = (league: League, race: Pick<Race, "scheduledAt" | "qualifyingAt">) => locksAt(race, lateRules(league.settings) !== null);
+
+async function ensureWeeklyDraft(league: League, race: Pick<Race, "id" | "scheduledAt" | "qualifyingAt">): Promise<Draft> {
+  const opens = new Date(draftCloses(league, race).getTime() - league.settings.draft.hoursBeforeRace * 3600_000);
   const upcoming = opens > new Date();
   const find = () => db.query.drafts.findFirst({ where: and(eq(drafts.leagueId, league.id), eq(drafts.raceId, race.id)) });
   let draft = await find();
@@ -53,12 +57,11 @@ async function ensureWeeklyDraft(league: League, race: { id: number; scheduledAt
   return draft!;
 }
 
-type Context = { league: League; pool: number[]; raceStart: Date | null; order: string[] };
+type Context = { league: League; pool: number[]; order: string[] };
 
 async function buildContext(league: League, draft: Draft): Promise<Context> {
-  const [pool, race, members] = await Promise.all([
+  const [pool, members] = await Promise.all([
     draftPool(league, draft.raceId),
-    draft.raceId == null ? null : db.query.races.findFirst({ where: eq(races.id, draft.raceId) }),
     db.select({ id: teams.id }).from(teams).where(eq(teams.leagueId, league.id)).orderBy(asc(teams.createdAt), asc(teams.id)),
   ]);
   let order = draft.order;
@@ -76,7 +79,7 @@ async function buildContext(league: League, draft: Draft): Promise<Context> {
       }
     }
   }
-  return { league, pool, raceStart: race?.scheduledAt ?? null, order };
+  return { league, pool, order };
 }
 
 const lockDraft = async (tx: Tx, id: string) => (await tx.select().from(drafts).where(eq(drafts.id, id)).for("update"))[0]!;
@@ -142,12 +145,13 @@ async function autoPickOne(tx: Tx, draft: Draft, ctx: Context, from: Date): Prom
  * something had been watching all along.
  */
 export async function tickDraft(league: League, draft: Draft, now = new Date()): Promise<Draft> {
-  const raceStart = draft.raceId == null ? null : (await db.query.races.findFirst({ where: eq(races.id, draft.raceId) }))?.scheduledAt;
-  const raceStarted = raceStart != null && raceStart <= now;
+  const race = draft.raceId == null ? null : await db.query.races.findFirst({ where: eq(races.id, draft.raceId) });
+  /** Out of time, so the picks that are left get made at once. */
+  const over = race != null && draftCloses(league, race) <= now;
   const due =
-    draft.status === "scheduled" ? (draft.scheduledAt != null && draft.scheduledAt <= now) || raceStarted
-    : draft.status === "live" ? (draft.deadline != null && draft.deadline <= now) || raceStarted
-    : draft.status === "paused" ? raceStarted
+    draft.status === "scheduled" ? (draft.scheduledAt != null && draft.scheduledAt <= now) || over
+    : draft.status === "live" ? (draft.deadline != null && draft.deadline <= now) || over
+    : draft.status === "paused" ? over
     : false;
   if (!due) return draft;
 
@@ -161,11 +165,11 @@ export async function tickDraft(league: League, draft: Draft, now = new Date()):
         return d;
       }
       const wasDue = d.scheduledAt != null && d.scheduledAt <= now;
-      if (!wasDue && !raceStarted) return d;
+      if (!wasDue && !over) return d;
       d = await start(tx, d, ctx, d.scheduledAt ?? now);
     }
-    if (d.status === "paused" && raceStarted) d = { ...d, status: "live", deadline: now };
-    while (d.status === "live" && (raceStarted || (d.deadline && d.deadline <= now))) {
+    if (d.status === "paused" && over) d = { ...d, status: "live", deadline: now };
+    while (d.status === "live" && (over || (d.deadline && d.deadline <= now))) {
       d = await autoPickOne(tx, d, ctx, d.deadline ?? now);
     }
     return d;

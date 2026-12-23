@@ -114,6 +114,8 @@ export const races = pgTable(
     scheduledAt: ts("scheduled_at").notNull(),
     /** Only the date is known; scheduledAt is midnight Eastern that day. */
     startTbd: boolean("start_tbd").notNull().default(false),
+    /** Start of the first qualifying session, once NASCAR has posted it. */
+    qualifyingAt: ts("qualifying_at"),
     tv: text("tv"),
     laps: integer("laps").notNull().default(0),
     distance: doublePrecision("distance").notNull().default(0),
@@ -304,6 +306,9 @@ export const lineups = pgTable(
     /** Sealed until the race locks, then rewritten in the open by closeRace. */
     starters: secretDriverIds("starters").notNull(),
     garage: secretDriverIds("garage").notNull(),
+    /** What the lineup was when qualifying started, kept once it's been changed after that. Cleared when the race locks. */
+    startersBefore: secretDriverIds("starters_before"),
+    garageBefore: secretDriverIds("garage_before"),
     /** True when the app filled this in because the manager didn't. */
     auto: boolean("auto").notNull().default(false),
     updatedAt: ts("updated_at").notNull().defaultNow(),

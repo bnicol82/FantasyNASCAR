@@ -3,7 +3,9 @@
 import { ArrowDown, ArrowUp, ArrowUpDown, Plus, Search, Warehouse, X } from "lucide-react";
 import { useMemo, useState } from "react";
 import { saveLineupAction } from "@/app/actions";
+import { lateChanges, type Lineup } from "@/lib/game/lineup";
 import { formatOdds, oddsChance } from "@/lib/game/odds";
+import type { LateRules } from "@/lib/game/settings";
 import { DriverRow } from "./driver";
 import { OddsPanel } from "./odds-panel";
 import { useAction } from "./use-action";
@@ -58,6 +60,8 @@ export function LineupEditor(props: {
   drivers: LineupDriver[];
   initial: { starters: number[]; garage: number[] };
   auto: boolean;
+  /** Set once qualifying has started, in leagues that lock then. */
+  late: { before: Lineup; rules: LateRules } | null;
   /** Drafted leagues list only the manager's own drivers. */
   ownedOnly: boolean;
   /** Set before the season's first result, when the numbers shown are last season's. */
@@ -66,7 +70,10 @@ export function LineupEditor(props: {
   oddsAt: string | null;
   canEditOdds: boolean;
 }) {
-  const { drivers, startCap } = props;
+  const { drivers, startCap, late } = props;
+  /** Whether a driver from outside the lineup can go in a spot. */
+  const openTo = (area: Spot["area"]) => !late || (late.rules.changes > 0 && late.rules.from === "any") || (area === "garage" && late.rules.garageOpen);
+  const canTrade = props.garageSlots > 0 && (!late || late.rules.changes > 0);
   const byId = useMemo(() => new Map(drivers.map((d) => [d.id, d])), [drivers]);
   const saved: Slots = useMemo(
     () => ({ starters: pad(props.initial.starters, props.starterSlots), garage: pad(props.initial.garage, props.garageSlots) }),
@@ -91,13 +98,15 @@ export function LineupEditor(props: {
   const used = new Set([...filled(slots.starters), ...filled(slots.garage)]);
   const dirty = JSON.stringify(slots) !== JSON.stringify(saved);
 
+  const lateCheck = late && lateChanges(late.before, { starters: filled(slots.starters), garage: filled(slots.garage) }, late.rules);
+
   const change = (next: Slots) => { setSlots(next); setError(null); setJustSaved(false); };
   const put = (spot: Spot, id: number | null) =>
     change({ ...slots, [spot.area]: slots[spot.area].map((d, i) => (i === spot.index ? id : d)) });
   const nextOpen = (): Spot | null => {
     for (const area of ["starters", "garage"] as const) {
       const index = slots[area].indexOf(null);
-      if (index >= 0) return { area, index };
+      if (index >= 0 && openTo(area)) return { area, index };
     }
     return null;
   };
@@ -143,13 +152,14 @@ export function LineupEditor(props: {
     const d = id != null ? byId.get(id) : undefined;
     const garage = spot.area === "garage";
     if (id == null || !d) {
+      const open = openTo(spot.area);
       const on = target?.area === spot.area && target.index === spot.index;
       const label = garage ? "Garage" : `Starter ${spot.index + 1}`;
       return (
         <li key={spot.index}>
-          <button type="button" onClick={() => setActive(spot)} aria-pressed={on} aria-label={`Fill ${label.toLowerCase()}`} className={`flex w-full items-center gap-2.5 px-3 py-2.5 text-left sm:gap-3 sm:px-4 ${on ? "bg-you" : "text-muted hover:bg-inset hover:text-ink"}`}>
+          <button type="button" disabled={!open} onClick={() => setActive(spot)} aria-pressed={on} aria-label={`Fill ${label.toLowerCase()}`} className={`flex w-full items-center gap-2.5 px-3 py-2.5 text-left sm:gap-3 sm:px-4 ${on ? "bg-you" : "text-muted hover:bg-inset hover:text-ink"}`}>
             <span className={`grid size-14 shrink-0 place-items-center rounded-md border-2 border-dashed sm:size-16 ${on ? "border-action text-action" : "border-line"}`}>{garage ? <Warehouse className="size-6" aria-hidden /> : <Plus className="size-6" aria-hidden />}</span>
-            <span><span className="block font-semibold">{label}</span><span className="block text-sm text-muted">{id != null ? "Driver unavailable" : on ? "Pick a driver below" : "Empty"}</span></span>
+            <span><span className="block font-semibold">{label}</span><span className="block text-sm text-muted">{id != null ? "Driver unavailable" : on ? "Pick a driver below" : open ? "Empty" : "Empty, locked at qualifying"}</span></span>
           </button>
         </li>
       );
@@ -160,12 +170,12 @@ export function LineupEditor(props: {
         <DriverRow driver={d} dim={garage} detail={<>{brief(d)}{team(d)}</>}>
           {stats(d)}
           <div className="flex justify-end gap-1.5 lg:w-36">
-            {props.garageSlots > 0 && (
+            {canTrade && (
               <button type="button" onClick={() => trade(spot)} aria-label={`Move ${d.name} to ${garage ? "starters" : "the garage"}`} className="btn btn-quiet btn-sm min-h-10 min-w-10 px-2 sm:min-h-8">
                 <Move className="size-4" aria-hidden /><span className="hidden sm:inline">{garage ? "Start" : "Garage"}</span>
               </button>
             )}
-            <button type="button" onClick={() => put(spot, null)} aria-label={`Remove ${d.name}`} className="btn btn-quiet btn-sm min-h-10 min-w-10 px-2 sm:min-h-8 sm:min-w-8"><X className="size-4" aria-hidden /></button>
+            {openTo(spot.area) && <button type="button" onClick={() => put(spot, null)} aria-label={`Remove ${d.name}`} className="btn btn-quiet btn-sm min-h-10 min-w-10 px-2 sm:min-h-8 sm:min-w-8"><X className="size-4" aria-hidden /></button>}
           </div>
         </DriverRow>
       </li>
@@ -174,7 +184,8 @@ export function LineupEditor(props: {
 
   return (
     <div className="mx-auto max-w-6xl px-4 py-6 pb-28">
-      {props.auto && !dirty && (
+      {late && <LateNote rules={late.rules} used={lateCheck!.used} garage={props.garageSlots > 0} />}
+      {props.auto && !dirty && !late && (
         <p className="mb-4 rounded-md bg-you px-3 py-2">We filled in this lineup for you. Change anything you like before the race locks.</p>
       )}
       <section aria-labelledby="starters">
@@ -192,7 +203,7 @@ export function LineupEditor(props: {
         </section>
       )}
 
-      <section className="mt-8" aria-labelledby="pool">
+      {(openTo("starters") || (openTo("garage") && props.garageSlots > 0)) && <section className="mt-8" aria-labelledby="pool">
         <div className="flex flex-wrap items-end justify-between gap-3">
           <h2 id="pool" className="display text-3xl uppercase">{props.ownedOnly ? "Your bench" : "Available drivers"}</h2>
           {!props.ownedOnly && (
@@ -236,18 +247,18 @@ export function LineupEditor(props: {
             );
           })}
         </ul>
-      </section>
+      </section>}
 
       {(dirty || pending || error || justSaved) && (
         <div className="fixed inset-x-0 bottom-0 z-30 border-t border-line bg-panel">
           <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-3 px-4 py-3">
-            <p role={error ? "alert" : "status"} className={error ? "font-semibold text-stop" : "text-muted"}>
-              {error ?? (justSaved && !dirty ? "Lineup saved." : openStarters ? `Unsaved changes. ${openStarters} starter ${openStarters === 1 ? "spot is" : "spots are"} still empty.` : "Unsaved changes.")}
+            <p role={error || lateCheck?.problem ? "alert" : "status"} className={error || lateCheck?.problem ? "font-semibold text-stop" : "text-muted"}>
+              {error ?? lateCheck?.problem ?? (justSaved && !dirty ? "Lineup saved." : openStarters ? `Unsaved changes. ${openStarters} starter ${openStarters === 1 ? "spot is" : "spots are"} still empty.` : "Unsaved changes.")}
             </p>
             {dirty && (
               <div className="flex gap-2">
                 <button type="button" className="btn btn-quiet" disabled={pending} onClick={() => change(saved)}>Undo</button>
-                <button type="button" className="btn btn-primary" disabled={pending} onClick={save}>{pending ? "Saving…" : "Save lineup"}</button>
+                <button type="button" className="btn btn-primary" disabled={pending || !!lateCheck?.problem} onClick={save}>{pending ? "Saving…" : "Save lineup"}</button>
               </div>
             )}
           </div>
@@ -263,5 +274,16 @@ function Stat({ label, value, always = false }: { label: string; value: string |
       <p className="font-semibold tabular-nums">{value}</p>
       <p className="text-xs text-muted">{label}</p>
     </div>
+  );
+}
+
+function LateNote({ rules, used, garage }: { rules: LateRules; used: number; garage: boolean }) {
+  return (
+    <p className="mb-4 rounded-md bg-you px-3 py-2">
+      <strong>Qualifying has started.</strong>{" "}
+      {rules.changes === 0 && !rules.garageOpen && `Lineups are locked.${garage ? " Once the race starts, you can still swap in your garage driver." : ""}`}
+      {rules.changes > 0 && <>You can change {rules.changes === 1 ? "one driver" : `${rules.changes} drivers`} before the race{rules.from === "garage" && ", using the garage you had when it started"}. {used} of {rules.changes} used.</>}
+      {rules.garageOpen && ` ${rules.changes > 0 ? "Your" : "Your starters are locked, but your"} garage stays open until the green flag.`}
+    </p>
   );
 }

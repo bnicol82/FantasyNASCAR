@@ -3,7 +3,7 @@
 import { useId, useState, type ReactNode } from "react";
 import { duration, ordinal, plural } from "@/lib/format";
 import { SCORING_PRESETS, type Scoring } from "@/lib/game/scoring";
-import { CHAMPIONSHIP, CHAMPIONSHIP_INFO, DEFAULT_PLAYOFFS, isHeadToHead, rosterSize, STANDINGS, STANDINGS_INFO, type LeagueFormat, type LeagueSettings, type PlayoffRules } from "@/lib/game/settings";
+import { CHAMPIONSHIP, CHAMPIONSHIP_INFO, DEFAULT_LOCK, DEFAULT_PLAYOFFS, isHeadToHead, rosterSize, STANDINGS, STANDINGS_INFO, type LeagueFormat, type LeagueSettings, type PlayoffRules } from "@/lib/game/settings";
 
 export type Rules = { settings: LeagueSettings; scoring: Scoring; maxTeams: number; draftAt: string | null };
 
@@ -96,6 +96,8 @@ export function RulesFields({ format, value, onChange }: { format: LeagueFormat;
   const needed = value.maxTeams * roster;
   // Leagues made before there were playoffs have nothing stored.
   const playoffs = settings.playoffs ?? DEFAULT_PLAYOFFS;
+  const lock = settings.lineupLock ?? DEFAULT_LOCK;
+  const setLock = (patch: Partial<LeagueSettings["lineupLock"]>) => set({ lineupLock: { ...lock, ...patch } });
   const setPlayoffs = (patch: Partial<PlayoffRules>) => set({ playoffs: { ...playoffs, ...patch } });
 
   return (
@@ -154,6 +156,31 @@ export function RulesFields({ format, value, onChange }: { format: LeagueFormat;
         {settings.garage.enabled && <NumberField label="Garage spots" value={settings.garage.slots} min={1} max={3} onChange={(slots) => set({ garage: { ...settings.garage, slots } })} />}
       </Group>
 
+      <Group title="Lineup lock" wide>
+        <div className="grid gap-2 sm:grid-cols-2">
+          <Choice group="lock" name="When the race starts" text="Managers can change anything until the green flag." checked={lock.at === "race"} onChange={() => setLock({ at: "race" })} />
+          <Choice group="lock" name="When qualifying starts" text="Lineups have to be in before anyone knows the starting order." checked={lock.at === "qualifying"} onChange={() => setLock({ at: "qualifying" })} />
+        </div>
+        {lock.at === "qualifying" && (
+          <div className="mt-3 grid gap-x-10 gap-y-3 md:grid-cols-2">
+            <div>
+              <NumberField label="Changes after qualifying" hint="Drivers each team can still change before the race. Use 0 for none." value={lock.changes} min={0} max={10} onChange={(changes) => setLock({ changes })} />
+              {settings.garage.enabled && <Toggle label="Garage stays open" hint="Managers can change who's in the garage until the race starts. It doesn't count as a change." checked={lock.garageOpen} onChange={(garageOpen) => setLock({ garageOpen })} />}
+            </div>
+            {lock.changes > 0 && settings.garage.enabled && (
+              <div>
+                <h4 className="mt-2 font-bold">Who can come in</h4>
+                <div className="mt-2 grid gap-2">
+                  <Choice group="late" name="Any available driver" text="A change can bring in anyone the team could start." checked={lock.from === "any"} onChange={() => setLock({ from: "any" })} />
+                  <Choice group="late" name="Only the garage" text="A new starter has to come from the garage the team had when qualifying started." checked={lock.from === "garage"} onChange={() => setLock({ from: "garage" })} />
+                </div>
+              </div>
+            )}
+          </div>
+        )}
+        <p className="mt-3 text-sm text-muted">Nobody sees anyone else&apos;s lineup until the race starts either way.{lock.at === "qualifying" && " If NASCAR hasn't posted a qualifying time, lineups lock when the race starts."}</p>
+      </Group>
+
       {format === "weekly_starts" && (
         <Group title="Start limit">
           <Toggle label="Limit how often each driver can start" checked={settings.startCap.enabled} onChange={(enabled) => set({ startCap: { ...settings.startCap, enabled } })} />
@@ -181,7 +208,7 @@ export function RulesFields({ format, value, onChange }: { format: LeagueFormat;
             </label>
           ) : (
             <>
-              <NumberField label="Draft opens" hint="Hours before the green flag" value={settings.draft.hoursBeforeRace} min={1} max={120} onChange={(hoursBeforeRace) => set({ draft: { ...settings.draft, hoursBeforeRace } })} />
+              <NumberField label="Draft opens" hint={lock.at === "qualifying" ? "Hours before qualifying, when lineups lock" : "Hours before the green flag"} value={settings.draft.hoursBeforeRace} min={1} max={120} onChange={(hoursBeforeRace) => set({ draft: { ...settings.draft, hoursBeforeRace } })} />
               <label className="flex items-center justify-between gap-4 py-2">Draft order
                 <select className="input w-56" value={settings.draft.order} onChange={(e) => set({ draft: { ...settings.draft, order: e.target.value as LeagueSettings["draft"]["order"] } })}>
                   <option value="reverse_standings">Last place picks first</option>

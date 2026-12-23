@@ -145,6 +145,7 @@ const driversFeed = z.object({
   ),
 });
 
+export const RUN_TYPE_QUALIFYING = 2;
 export const RUN_TYPE_RACE = 3;
 
 export const feed = {

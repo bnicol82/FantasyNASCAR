@@ -15,6 +15,8 @@ export type RaceClock = {
   liveCheckedAt: Date | null;
   /** The race was postponed after lineups had locked and been shown. */
   lineupsSeen?: boolean;
+  /** When qualifying starts, once NASCAR has posted it. */
+  qualifyingAt?: Date | null;
 };
 
 /** A garage swap needs a live reading at least this recent. Short tracks turn a lap in 15 seconds, so keep it tight. */
@@ -22,6 +24,19 @@ export const LIVE_FRESH_MS = 30_000;
 
 export const lineupLocked = (race: RaceClock, now: Date) =>
   race.status !== "scheduled" || race.lineupsSeen === true || now.getTime() >= race.scheduledAt.getTime();
+
+/**
+ * When a league's lineups lock. A league can choose the start of qualifying; until NASCAR posts that time, and if it
+ * never does, they lock with the race.
+ */
+export const locksAt = (race: Pick<RaceClock, "scheduledAt" | "qualifyingAt">, atQualifying: boolean) =>
+  atQualifying && race.qualifyingAt && race.qualifyingAt < race.scheduledAt ? race.qualifyingAt : race.scheduledAt;
+
+/** "late" is from the start of qualifying to the green flag, when the league decides what can still change. Lineups stay hidden until "locked". */
+export function lineupPhase(race: RaceClock, atQualifying: boolean, now: Date): "open" | "late" | "locked" {
+  if (lineupLocked(race, now)) return "locked";
+  return now >= locksAt(race, atQualifying) ? "late" : "open";
+}
 
 /** Lap on which stage 2 ends. Stage 3 begins the moment the leader completes it. */
 export function stageThreeStartsAfterLap(stageLaps: number[]): number | null {

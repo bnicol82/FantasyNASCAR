@@ -1,5 +1,5 @@
 import type { FeedScheduleRace, LiveFeed } from "./feed";
-import { RUN_TYPE_RACE } from "./feed";
+import { RUN_TYPE_QUALIFYING, RUN_TYPE_RACE } from "./feed";
 import { FLAG } from "./flags";
 
 /** Races in each series' postseason, used when the schedule doesn't label them. */
@@ -48,9 +48,18 @@ function scheduleStages(r: FeedScheduleRace) {
 
 export type ParsedRace = {
   id: number; seriesId: number; season: number; week: number | null; name: string; trackName: string;
-  scheduledAt: Date; startTbd: boolean; tv: string | null; laps: number; distance: number; stageLaps: number[];
+  scheduledAt: Date; startTbd: boolean; qualifyingAt: Date | null; tv: string | null; laps: number; distance: number; stageLaps: number[];
   isPlayoff: boolean; winnerDriverId: number | null;
 };
+
+/** The first qualifying session of the weekend. At Daytona that's days before the race. */
+function qualifyingStart(r: FeedScheduleRace, race: Date): Date | null {
+  const times = r.schedule
+    .filter((s) => s.run_type === RUN_TYPE_QUALIFYING && s.start_time_utc)
+    .map((s) => new Date(`${s.start_time_utc.replace(/Z$/, "")}Z`))
+    .filter((d) => d < race && race.getTime() - d.getTime() < 10 * 86_400_000);
+  return times.length ? new Date(Math.min(...times.map(Number))) : null;
+}
 
 export function parseSchedule(rows: FeedScheduleRace[]): ParsedRace[] {
   const out: ParsedRace[] = [];
@@ -76,6 +85,7 @@ export function parseSchedule(rows: FeedScheduleRace[]): ParsedRace[] {
         trackName: r.track_name,
         scheduledAt: at,
         startTbd: startUnknown(r),
+        qualifyingAt: qualifyingStart(r, at),
         tv: r.television_broadcaster || null,
         laps: r.scheduled_laps,
         distance: r.scheduled_distance,

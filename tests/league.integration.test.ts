@@ -163,6 +163,14 @@ describe.skipIf(!url)("leagues, end to end", () => {
     const race = await Promise.allSettled([m.addDrop(l, team("ann"), free, mine[0]!), m.addDrop(l, team("ben"), free, theirs[0]!)]);
     expect(race.filter((r) => r.status === "fulfilled")).toHaveLength(1);
     if (race[0]!.status === "fulfilled") expect((await lineupOf(team("ann"), nextRace.id))!.starters).not.toContain(mine[0]);
+
+    // With lineups locked at qualifying, nobody new can join a team until the race starts.
+    const locking = { ...l, settings: { ...l.settings, lineupLock: { at: "qualifying" as const, changes: 0, from: "any" as const, garageOpen: false } } };
+    const spare = (await m.draftPool(l, null)).at(-1)!;
+    await m.db.update(m.races).set({ qualifyingAt: sql`now() - interval '1 minute'` }).where(eq(m.races.id, nextRace.id));
+    await expect(m.addDrop(locking, team("cat"), spare, null)).rejects.toThrow(/closed from the start of qualifying/);
+    await m.db.update(m.races).set({ qualifyingAt: null }).where(eq(m.races.id, nextRace.id));
+    await expect(m.addDrop(locking, team("cat"), spare, null)).rejects.toThrow(/full/);
   });
 
   it("caps starts across weeks and frees them when a lineup changes", async () => {
@@ -372,6 +380,56 @@ describe.skipIf(!url)("leagues, end to end", () => {
     await set(third.id, c);
     await expect(set(third.id, a)).rejects.toThrow(/no starts left/);
     expect((await m.getFullTime(l, ben)).replaced).toMatchObject([{ driverId: a, reason: "injured" }]);
+  });
+
+  it("locks lineups at qualifying, with the changes the league allows", async () => {
+    const { l, team } = await league("weekly_starts", (s) => { s.starters = 3; s.lineupLock = { at: "qualifying", changes: 1, from: "any", garageOpen: true }; });
+    const [ann, ben, cat] = [team("ann"), team("ben"), team("cat")];
+    const race = (await m.getPointsRaces(1, season)).find((r) => r.week! >= 6 && r.status === "scheduled" && !r.lineupsSeen)!;
+    const qualify = (days: number) => m.db.update(m.races).set({ qualifyingAt: sql`${m.races.scheduledAt} + make_interval(days => ${days})` }).where(eq(m.races.id, race.id));
+    expect(race.qualifyingAt).toEqual(new Date(race.scheduledAt.getTime() - 20 * 3600_000));
+    const [a, b, c, d, e, f] = (await m.draftPool(l, race.id)) as [number, number, number, number, number, number];
+    const save = (id: string, starters: number[], garage: number[]) => m.saveLineup(l, id, race.id, { starters, garage });
+    await save(ann, [a, b, c], [d]);
+    await save(ann, [b, a, c], [d]);
+    await qualify(-400);
+    await save(ann, [a, b, e], [c]);
+    // Measured against qualifying, not against the last save.
+    await expect(save(ann, [a, f, e], [c])).rejects.toThrow(/only change 1 driver after qualifying starts. This lineup changes 2/);
+    await save(ann, [a, b, f], [e]);
+    await save(ann, [a, b, c], [f]);
+    expect((await lineupOf(ann, race.id))!).toMatchObject({ starters: [a, b, c], garage: [f] });
+    // Nothing to compare with for Ben, so an empty lineup gets one driver. Nobody sees any of it.
+    await expect(save(ben, [a, b], [])).rejects.toThrow(/changes 2/);
+    await save(ben, [a], [b]);
+    const stored = (await m.db.execute(sql`select starters::text || starters_before::text as x from lineups where team_id = ${ann} and race_id = ${race.id}`)).rows[0] as { x: string };
+    expect(stored.x).toMatch(/^"sealed:.*""sealed:.*"$/);
+    expect((await m.getLeagueScores(l.id)).byRace.has(race.id)).toBe(false);
+    // Moved to a later day: open again, and measured from scratch next time.
+    await qualify(0);
+    await save(ann, [d, e, f], [a]);
+    await qualify(-400);
+    await save(ann, [d, e, b], [a]);
+    // The green flag still ends it, and the secret comparison goes.
+    await m.db.update(m.teams).set({ createdAt: sql`${m.teams.createdAt} - interval '1 hour'` }).where(eq(m.teams.leagueId, l.id));
+    await setStart(race.id, -5);
+    await expect(save(ann, [d, e, b], [a])).rejects.toThrow(/locked for this race/);
+    await m.settleLeague((await m.getLeague(l.id))!);
+    expect((await m.db.query.lineups.findFirst({ where: and(eq(m.lineups.teamId, ann), eq(m.lineups.raceId, race.id)) }))!).toMatchObject({ starters: [d, e, b], startersBefore: null, garageBefore: null });
+    expect(await lineupOf(cat, race.id)).toBeUndefined();
+    await m.syncSchedule(season);
+    await m.db.update(m.races).set({ lineupsSeen: false }).where(eq(m.races.id, race.id));
+  });
+
+  it("finishes a weekly draft before a qualifying lock", async () => {
+    const { l } = await league("weekly_draft", (s) => { s.starters = 2; s.lineupLock = { at: "qualifying", changes: 0, from: "any", garageOpen: false }; });
+    const draft = (await m.getCurrentDraft(l))!;
+    const race = await raceRow(draft.raceId!);
+    expect(draft.scheduledAt).toEqual(new Date(race.qualifyingAt!.getTime() - l.settings.draft.hoursBeforeRace * 3600_000));
+    // One the commissioner never got around to starting.
+    const [waiting] = await m.db.update(m.drafts).set({ scheduledAt: null }).where(eq(m.drafts.id, draft.id)).returning();
+    expect((await m.tickDraft(l, waiting!, new Date(race.qualifyingAt!.getTime() - 1))).status).toBe("scheduled");
+    expect((await m.tickDraft(l, waiting!, race.qualifyingAt!)).status).toBe("complete");
   });
 
   it("keeps lineups locked when a race is moved after they were shown", async () => {
