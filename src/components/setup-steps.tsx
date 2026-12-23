@@ -1,8 +1,13 @@
 /** Shown instead of the app until a database and secret are connected. */
 export function SetupSteps() {
   const has = { db: Boolean(process.env.DATABASE_URL), secret: Boolean(process.env.BETTER_AUTH_SECRET) };
+  // Naming the connection in Vercel turns DATABASE_URL into, say, STORAGE_DATABASE_URL, which the app doesn't read.
+  const misnamed = !has.db && Object.keys(process.env).some((k) => k.endsWith("_DATABASE_URL"));
+  const connect = misnamed
+    ? "A database is connected, but under a different name. In Storage, disconnect it from this project and connect it again with the connection name left blank."
+    : "In your Vercel project, open Storage, choose Neon, and connect it with the connection name left blank. That sets DATABASE_URL.";
   const steps = [
-    { done: has.db, title: "Connect a Neon database", body: "In your Vercel project, open Storage, choose Neon, and connect it. That sets DATABASE_URL." },
+    { done: has.db, title: "Connect a Neon database", body: connect },
     { done: has.secret, title: "Add BETTER_AUTH_SECRET", body: "In Settings, Environment Variables, add a long random value. This command makes one: openssl rand -base64 32" },
     { done: false, title: "Redeploy", body: "The next build creates the tables, and the schedule loads on the first visit." },
   ];

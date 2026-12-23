@@ -15,7 +15,7 @@ Private fantasy leagues for NASCAR's Cup, O'Reilly and Truck series, with live s
 ## Deploy to Vercel with Neon
 
 1. In Vercel, import this repository.
-2. Open **Storage**, choose **Neon**, create a database and connect it to the project. That sets `DATABASE_URL`.
+2. Open **Storage**, choose **Neon**, create a database and connect it to the project, leaving the connection name blank. That sets `DATABASE_URL`.
 3. In **Settings, Environment Variables**, add `BETTER_AUTH_SECRET` and `CRON_SECRET`. Use a different random value for each (`openssl rand -base64 32`).
 4. Redeploy. The build creates the tables, and the schedule and results load on the first visits.
 
