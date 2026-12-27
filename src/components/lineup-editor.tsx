@@ -140,18 +140,18 @@ export function LineupEditor(props: {
         {open && <button type="button" onClick={() => pick(spot)} aria-pressed={on} aria-label={on ? `Keep ${d.name}` : `Replace ${d.name}`} className="absolute inset-0" />}
         <DriverRow driver={d} dim={garage} detail={on ? <span className="font-semibold text-action">Tap a driver below to put in instead</span> : <>{brief(d)}{team(d)}</>}>
           {stats(d)}
-          <div className="relative flex justify-end gap-1.5 lg:w-36">
+          <div className="relative flex shrink-0 justify-end gap-1.5 lg:w-60">
             {open && (
-              <button type="button" onClick={() => pick(spot)} aria-hidden tabIndex={-1} className={`btn btn-sm min-h-10 min-w-10 px-2 sm:min-h-8 ${on ? "btn-primary" : "btn-quiet"}`}>
-                <ArrowLeftRight className="size-4" aria-hidden /><span className="hidden sm:inline">{on ? "Keep" : "Replace"}</span>
+              <button type="button" onClick={() => pick(spot)} aria-hidden tabIndex={-1} className={`btn btn-sm min-h-10 min-w-10 shrink-0 gap-1.5 px-2 sm:min-h-8 sm:w-24 ${on ? "btn-primary" : "btn-quiet"}`}>
+                <ArrowLeftRight className="size-4 shrink-0" aria-hidden /><span className="hidden sm:inline">{on ? "Keep" : "Replace"}</span>
               </button>
             )}
             {canTrade && (
-              <button type="button" onClick={() => change(trade(slots, spot))} aria-label={`Move ${d.name} to ${garage ? "starters" : "the garage"}`} className="btn btn-quiet btn-sm min-h-10 min-w-10 px-2 sm:min-h-8">
-                <Move className="size-4" aria-hidden /><span className="hidden sm:inline">{garage ? "Start" : "Garage"}</span>
+              <button type="button" onClick={() => change(trade(slots, spot))} aria-label={`Move ${d.name} to ${garage ? "starters" : "the garage"}`} className="btn btn-quiet btn-sm min-h-10 min-w-10 shrink-0 gap-1.5 px-2 sm:min-h-8 sm:w-22">
+                <Move className="size-4 shrink-0" aria-hidden /><span className="hidden sm:inline">{garage ? "Start" : "Garage"}</span>
               </button>
             )}
-            {open && <button type="button" onClick={() => { change(clear(slots, spot)); setPicked(null); }} aria-label={`Remove ${d.name}`} className="btn btn-quiet btn-sm min-h-10 min-w-10 px-2 sm:min-h-8 sm:min-w-8"><X className="size-4" aria-hidden /></button>}
+            {open && <button type="button" onClick={() => { change(clear(slots, spot)); setPicked(null); }} aria-label={`Remove ${d.name}`} className="btn btn-quiet btn-sm size-10 shrink-0 px-0 sm:size-8"><X className="size-4 shrink-0" aria-hidden /></button>}
           </div>
         </DriverRow>
       </li>
@@ -169,7 +169,7 @@ export function LineupEditor(props: {
         <button type="button" disabled={!openTo(spot.area)} onClick={() => pick(spot)} aria-pressed={on} aria-label={d ? `Replace ${name}` : `Fill ${spotName(spot)}`} title={name}
           className={`grid size-10 place-items-center rounded-full ring-offset-2 ring-offset-panel ${on ? "ring-2 ring-action" : ""} ${spot.area === "garage" && d ? "saturate-40" : ""}`}>
           {d ? <CarNumber car={d.car} team={d.team} />
-            : <span className={`grid size-9 place-items-center rounded-full border-2 border-dashed ${on ? "border-action text-action" : "border-line text-muted"}`}>{spot.area === "garage" ? <Warehouse className="size-4" aria-hidden /> : <Plus className="size-4" aria-hidden />}</span>}
+            : <span className={`grid size-9 place-items-center rounded-full border-2 border-dashed ${on ? "border-action text-action" : "border-line text-muted"}`}>{spot.area === "garage" ? <Warehouse className="size-4" aria-hidden /> : <Plus className="size-4 shrink-0" aria-hidden />}</span>}
         </button>
       </li>
     );
@@ -257,10 +257,10 @@ export function LineupEditor(props: {
               <li key={d.id} className={`relative px-3 py-2.5 sm:px-4 ${off ? "text-muted" : ""} ${target && !spent ? "hover:bg-inset" : ""}`}>
                 <DriverRow driver={d} dim={off} detail={<>{brief(d)}{team(d)}</>}>
                   {stats(d)}
-                  <div className="flex justify-end lg:w-36">
+                  <div className="flex shrink-0 justify-end lg:w-60">
                     {/* Stretched over the whole row, so tapping anywhere on a driver adds them. */}
-                    <button type="button" className="btn btn-quiet btn-sm min-h-10 after:absolute after:inset-0 sm:min-h-8" disabled={!target || spent} onClick={() => add(d.id)} aria-label={replacing ? `Put in ${d.name} for ${replacing.name}` : `Add ${d.name}`}>
-                      {replacing ? <ArrowLeftRight className="size-4" aria-hidden /> : <Plus className="size-4" aria-hidden />}{replacing ? "Swap in" : "Add"}
+                    <button type="button" className="btn btn-quiet btn-sm min-h-10 gap-1.5 after:absolute after:inset-0 sm:min-h-8 sm:w-24" disabled={!target || spent} onClick={() => add(d.id)} aria-label={replacing ? `Put in ${d.name} for ${replacing.name}` : `Add ${d.name}`}>
+                      {replacing ? <ArrowLeftRight className="size-4 shrink-0" aria-hidden /> : <Plus className="size-4 shrink-0" aria-hidden />}{replacing ? "Swap in" : "Add"}
                     </button>
                   </div>
                 </DriverRow>
