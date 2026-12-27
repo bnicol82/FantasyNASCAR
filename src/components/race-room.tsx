@@ -17,8 +17,9 @@ import { useAction } from "./use-action";
 type Field = RaceView["field"][number];
 type Teams = Record<string, BadgeTeam & { manager: string; catchphrase: string | null }>;
 
+// POST, because each poll is what brings in new laps and settles the league. GET on the same address only reads.
 const fetcher = async (url: string): Promise<RaceView> => {
-  const res = await fetch(url);
+  const res = await fetch(url, { method: "POST" });
   if (!res.ok) throw new Error((await res.json().catch(() => null))?.error ?? "Live scoring is unavailable.");
   return res.json();
 };

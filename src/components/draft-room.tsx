@@ -7,7 +7,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import useSWR from "swr";
 import { draftControlAction, pickAction, queueAction } from "@/app/actions";
 import { duration, plural, points } from "@/lib/format";
-import { teamOnClock } from "@/lib/game/draft";
+import { clockRanOut, teamOnClock } from "@/lib/game/draft";
 import type { DraftState } from "@/lib/services/drafts";
 import { CarNumber } from "./driver";
 import { TeamBadge, type BadgeTeam } from "./team-badge";
@@ -20,8 +20,8 @@ type TeamInfo = BadgeTeam & { manager: string };
 /** `skew` is how far this device's clock is from the server's, measured when the response arrives. */
 type Timed = DraftState & { skew: number };
 
-const fetcher = async (url: string): Promise<Timed> => {
-  const res = await fetch(url);
+const fetcher = async (url: string, init?: RequestInit): Promise<Timed> => {
+  const res = await fetch(url, init);
   if (!res.ok) throw new Error((await res.json().catch(() => null))?.error ?? "Lost touch with the draft.");
   const state: DraftState = await res.json();
   return { ...state, skew: new Date(state.serverNow).getTime() - Date.now() };
@@ -37,7 +37,8 @@ export function DraftRoom(props: {
 }) {
   const { leagueId, teams, myTeamId, drivers } = props;
   const router = useRouter();
-  const { data, error: offline, mutate } = useSWR(`/api/leagues/${leagueId}/draft?draft=${props.initial.id}`, fetcher, {
+  const url = `/api/leagues/${leagueId}/draft?draft=${props.initial.id}`;
+  const { data, error: offline, mutate } = useSWR(url, fetcher, {
     fallbackData: { ...props.initial, skew: 0 },
     refreshInterval: pollEvery,
   });
@@ -46,6 +47,19 @@ export function DraftRoom(props: {
   const action = useAction();
   const [query, setQuery] = useState("");
   const now = useNow(500);
+
+  // Polling only reads. When the clock here shows a start or a pick is due, ask the server once to play it out.
+  // If that doesn't land, the next tick of the clock asks again a few seconds later.
+  const due = clockRanOut(draft, now + skew);
+  const beat = Math.floor(now / 5_000);
+  const asked = useRef<{ key: string; at: number } | null>(null);
+  useEffect(() => {
+    if (!due) return;
+    const key = `${draft.status}:${draft.currentPick}:${draft.deadline ?? draft.scheduledAt}`;
+    if (asked.current?.key === key && Date.now() - asked.current.at < 5_000) return;
+    asked.current = { key, at: Date.now() };
+    void mutate(fetcher(url, { method: "POST" }), { revalidate: false }).catch(() => {});
+  }, [due, beat, draft.status, draft.currentPick, draft.deadline, draft.scheduledAt, url, mutate]);
 
   // The rest of the league (rosters, lineups) changes when the draft ends.
   const wasComplete = useRef(props.initial.status === "complete");

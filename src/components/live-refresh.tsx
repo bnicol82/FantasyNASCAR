@@ -3,7 +3,7 @@
 import { useRouter } from "next/navigation";
 import { useEffect } from "react";
 
-/** Keeps a server-rendered page current during a race. Reading the live endpoint first is what brings in new laps from NASCAR. */
+/** Keeps a server-rendered page current during a race. Posting to the live endpoint first is what brings in new laps from NASCAR. */
 export function LiveRefresh({ url, everyMs = 15_000 }: { url: string; everyMs?: number }) {
   const router = useRouter();
   useEffect(() => {
@@ -11,7 +11,7 @@ export function LiveRefresh({ url, everyMs = 15_000 }: { url: string; everyMs?: 
     let timer: ReturnType<typeof setTimeout>;
     const tick = async () => {
       if (!document.hidden) {
-        await fetch(url).catch(() => null);
+        await fetch(url, { method: "POST" }).catch(() => null);
         if (!stopped) router.refresh();
       }
       if (!stopped) timer = setTimeout(tick, everyMs);

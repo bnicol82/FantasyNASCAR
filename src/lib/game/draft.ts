@@ -41,3 +41,12 @@ export function autoPick(queue: number[], rankedPool: number[], taken: Set<numbe
   const pool = new Set(rankedPool);
   return queue.find((d) => pool.has(d) && !taken.has(d)) ?? rankedPool.find((d) => !taken.has(d)) ?? null;
 }
+
+/**
+ * Whether a draft room should ask the server to play out the clock: a scheduled start or a pick deadline has passed.
+ * `nowMs` is the server's time as the room sees it (the device clock plus the measured skew).
+ */
+export function clockRanOut(draft: { status: string; scheduledAt: string | null; deadline: string | null }, nowMs: number): boolean {
+  const at = draft.status === "scheduled" ? draft.scheduledAt : draft.status === "live" ? draft.deadline : null;
+  return at != null && new Date(at).getTime() <= nowMs;
+}
